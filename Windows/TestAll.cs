@@ -139,6 +139,25 @@ namespace RouteMyHide.Windows
             selective.Update(now,new HashSet<string>(StringComparer.OrdinalIgnoreCase),planRead,planTarget,planFull,ignored=>{});
             selective.Update(now.AddSeconds(1),new HashSet<string>(new[]{"middle.example"},StringComparer.OrdinalIgnoreCase),planRead,planTarget,planFull,ignored=>{});
             Need(lookedUp!=null&&lookedUp.SetEquals(new[]{"one.example","middle.example","unknown.example"}),"Selective CNAME invalidation/unknown fallback failed");
+            // Extra-only audit: full baseline + first full audit, then one
+            // targeted confirmation. A genuinely missing address uses two full reads.
+            var auditCache=new IncrementalDnsSnapshot();
+            var auditRows=new List<DnsCacheRecord>{row("target.example","target.example","8.8.8.8"),row("target.example","target.example","1.1.1.1"),row("other.example","other.example","9.9.9.9")};
+            Func<Dictionary<string,DnsIndexEntry>> auditIndex=()=>new Dictionary<string,DnsIndexEntry>(StringComparer.OrdinalIgnoreCase){{"target.example",new DnsIndexEntry{Signature="1"}},{"other.example",new DnsIndexEntry{Signature="1"}}};
+            Func<Dictionary<string,DnsIndexEntry>,List<DnsCacheRecord>> auditFull=destination=>{foreach(var pair in auditIndex())destination.Add(pair.Key,pair.Value);return auditRows.ToList();};
+            HashSet<string> confirmedNames=null;
+            Func<Dictionary<string,DnsIndexEntry>,HashSet<string>,List<DnsCacheRecord>> auditTarget=(queryIndex,dirty)=>{confirmedNames=new HashSet<string>(dirty,StringComparer.OrdinalIgnoreCase);return auditRows.Where(item=>dirty.Contains(item.Entry)).ToList();};
+            Func<int,List<DnsCacheRecord>> runAudit=seconds=>auditCache.Update(now.AddSeconds(seconds),new HashSet<string>(StringComparer.OrdinalIgnoreCase),auditIndex,auditTarget,auditFull,ignored=>{});
+            Need(runAudit(0).Count==3,"Audit baseline incomplete");
+            auditRows.RemoveAt(0);
+            Need(runAudit(12).Count==2&&auditCache.FullReads==2&&auditCache.AuditTargeted==1&&confirmedNames.SetEquals(new[]{"target.example"}),"Extra-only audit not confirmed by targeted read");
+            // The unexplained stable discrepancy must still be rejected after grace.
+            bool extraRejected=false;try{runAudit(16);}catch(InvalidOperationException failure){extraRejected=failure.Message.StartsWith("Incremental DNS audit mismatch",StringComparison.Ordinal);}
+            Need(extraRejected,"Extra-only audit weakened fallback");
+            auditCache.Reset();runAudit(20);
+            auditRows.Add(row("other.example","other.example","8.8.4.4"));
+            int fullBefore=auditCache.FullReads;
+            Need(runAudit(32).Count==3&&auditCache.FullReads==fullBefore+2,"Missing address did not require independent full repeat");
             var bytes=Encoding.Unicode.GetBytes("Example.COM.\0rest");
             Need(DnsEtwSignal.DecodeLeadingName(bytes,bytes.Length)=="Example.COM","3020 leading name decode");
             Need(DnsEtwSignal.DecodeLeadingName(new byte[]{65,0,66,0},4)==null,"Unterminated event accepted");
@@ -154,7 +173,7 @@ namespace RouteMyHide.Windows
                 // The exact control workload used by RC11; no cache flush or DNS reconfiguration.
                 foreach(string host in new[]{"example.com","example.org"})
                     foreach(ushort type in new ushort[]{1,28})
-                        report.Write("    RC13 control DNS "+host+" type="+type+" status="+DnsApiCacheReader.ProfileNetworkQuery(host,type));
+                        report.Write("    RC14 control DNS "+host+" type="+type+" status="+DnsApiCacheReader.ProfileNetworkQuery(host,type));
                 var dirty=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                 var deadline=DateTime.UtcNow.AddSeconds(6);
                 do{Thread.Sleep(200);dirty.UnionWith(observer.DrainNames());}while(DateTime.UtcNow<deadline&&(!dirty.Contains("example.com")||!dirty.Contains("example.org")));
@@ -177,7 +196,7 @@ namespace RouteMyHide.Windows
             Directory.CreateDirectory(reportFolder);
             using(var report=new Report(Path.Combine(reportFolder,"dns-preflight.txt")))
             {
-                report.Write("Sideys RC13 | read-only DNS reader preflight; no routes or DNS settings changed");
+                report.Write("Sideys RC14 | read-only DNS reader preflight; no routes or DNS settings changed");
                 report.Step("Caller identity and ABI",delegate {
                     using(var identity=WindowsIdentity.GetCurrent()) Need(identity.User.Value==callerSid,"Elevation used a different Windows account.");
                     Need(EmptyLedger(),"Existing route journal is not empty. Recover in the application first.");
@@ -233,7 +252,7 @@ namespace RouteMyHide.Windows
             Directory.CreateDirectory(reportFolder);
             using(var report=new Report(Path.Combine(reportFolder,"ui-recheck.txt")))
             {
-                report.Write("Sideys RC13 | isolated UI recheck only");
+                report.Write("Sideys RC14 | isolated UI recheck only");
                 report.Step("Caller identity and empty route journal",delegate {
                     using(var identity=WindowsIdentity.GetCurrent()) Need(identity.User.Value==callerSid,"Elevation used a different Windows account.");
                     Need(EmptyLedger(),"Existing route journal is not empty. Recover in the application first.");
@@ -254,7 +273,7 @@ namespace RouteMyHide.Windows
             Directory.CreateDirectory(reportFolder);
             using(var report=new Report(Path.Combine(reportFolder,"engine.txt")))
             {
-                report.Write("Sideys 1.0 RC13 | TestAll | "+DateTime.Now.ToString("s"));
+                report.Write("Sideys 1.0 RC14 | TestAll | "+DateTime.Now.ToString("s"));
                 var progress=new InlineProgress(report.Write);
                 RouteEngine active=null;
                 bool ownsTestLedger=false;
@@ -332,6 +351,28 @@ namespace RouteMyHide.Windows
                         Need(!StartupPolicy.ShouldArm(true,true,false,null,null),"Unapproved network selected");
                         Need(!StartupPolicy.ShouldArm(false,true,false,"primary",null),"Manual start unexpectedly armed");
                         Need(!StartupPolicy.ShouldArm(true,false,false,"primary",null),"Disabled preference ignored");
+                    });
+                    report.Step("Durable route journal: cached record encoding, legacy format and failure isolation",delegate {
+                        string journalFolder=Path.Combine(reportFolder,"journal-test");Directory.CreateDirectory(journalFolder);
+                        string journalFile=Path.Combine(journalFolder,"owned-routes.json");
+                        var firstRecord=new OwnedRoute("192.0.2.173","192.0.2.1",9,NativeRoutes.RouteMetric,NativeRoutes.RouteProtocol);
+                        var secondRecord=new OwnedRoute("2001:db8::173","fe80::1%9",9,NativeRoutes.RouteMetric,NativeRoutes.RouteProtocol);
+                        var records=new List<OwnedRoute>{firstRecord};
+                        JsonFile.Save(journalFile,records);
+                        records=JsonFile.Load<List<OwnedRoute>>(journalFile);
+                        firstRecord=records[0];
+                        var writer=new OwnedRouteJournal(journalFile);writer.Save(records);
+                        Need(JsonFile.Load<List<OwnedRoute>>(journalFile).Single().Address==firstRecord.Address,"Legacy reader cannot load journal");
+                        records.Add(secondRecord);writer.Save(records);
+                        var restored=JsonFile.Load<List<OwnedRoute>>(journalFile);
+                        Need(restored.Count==2&&restored[1].Gateway==secondRecord.Gateway&&restored[0].Luid==firstRecord.Luid&&restored[1].Protocol==secondRecord.Protocol&&writer.SerializedRecords==2,"Journal parity or record reuse failed");
+                        string intact=File.ReadAllText(journalFile);
+                        Directory.CreateDirectory(journalFile+".tmp");bool blocked=false;
+                        try{writer.Save(new List<OwnedRoute>());}catch(IOException){blocked=true;}catch(UnauthorizedAccessException){blocked=true;}
+                        Need(blocked&&File.ReadAllText(journalFile)==intact,"Failed write damaged prior durable journal");
+                        Directory.Delete(journalFile+".tmp");records.Remove(firstRecord);writer.Save(records);
+                        Need(JsonFile.Load<List<OwnedRoute>>(journalFile).Count==1&&writer.SerializedRecords==2,"Removal lost remaining record or cache");
+                        records.Clear();writer.Save(records);Need(File.ReadAllText(journalFile)=="[]","Empty journal incompatible with cleanup checker");
                     });
                     report.Step("Runtime log: bounded rotation, retention and protected files",delegate {
                         string testFolder=Path.Combine(reportFolder,"runtime-log-test");Directory.CreateDirectory(testFolder);
@@ -452,7 +493,7 @@ namespace RouteMyHide.Windows
                         var exact=new NativeRoutes.RouteRow{InterfaceLuid=9,Metric=NativeRoutes.RouteMetric,Protocol=NativeRoutes.RouteProtocol,Destination=new NativeRoutes.AddressPrefix{Address=NativeRoutes.SocketAddress.From(ipv4),Length=32},NextHop=NativeRoutes.SocketAddress.From(gateway)};
                         var subnet=exact;subnet.Destination.Length=24;var foreign=exact;foreign.InterfaceLuid=10;foreign.Metric=22;
                         var six=new NativeRoutes.RouteRow{InterfaceLuid=9,Metric=NativeRoutes.RouteMetric,Protocol=NativeRoutes.RouteProtocol,Destination=new NativeRoutes.AddressPrefix{Address=NativeRoutes.SocketAddress.From(ipv6),Length=128},NextHop=NativeRoutes.SocketAddress.From(IPAddress.Parse("2001:db8::1"))};
-                        var owner=new OwnedRoute{Address=ipv4.ToString(),Gateway=gateway.ToString(),Luid=9,Metric=NativeRoutes.RouteMetric,Protocol=NativeRoutes.RouteProtocol};
+                        var owner=new OwnedRoute(ipv4.ToString(),gateway.ToString(),9,NativeRoutes.RouteMetric,NativeRoutes.RouteProtocol);
                         var table=new List<NativeRoutes.RouteRow>{subnet,foreign,six};var index=new HostRouteIndex(table);
                         foreach(var ip in new[]{ipv4,ipv6,absent}) Need(index.HasHost(ip)==table.Any(row=>NativeRoutes.HostRoute(row,ip)),"Exact host mismatch "+ip);
                         Need(index.HasOwned(ipv4,owner)==table.Any(owner.Owns)&&!index.HasOwned(ipv4,owner),"Foreign ownership accepted");

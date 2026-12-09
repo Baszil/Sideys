@@ -22,11 +22,13 @@ namespace RouteMyHide.Windows
         internal int TargetedNames {get;private set;}
         internal int IndexReads {get;private set;}
         internal int Audits {get;private set;}
+        internal int AuditTargeted {get;private set;}
+        internal int AuditTargetedNames {get;private set;}
         internal int Quiet {get;private set;}
         internal int AliasLinked {get;private set;}
         internal int AliasConservative {get;private set;}
         internal bool Ready {get{return index!=null;}}
-        internal string Statistics {get{return "index="+IndexReads+" full="+FullReads+" targeted="+TargetedReads+" names="+TargetedNames+" audits="+Audits+" quiet="+Quiet+" corrections="+Corrections+" pending="+pendingAudit.Count+" aliasLinked="+AliasLinked+" aliasConservative="+AliasConservative;}}
+        internal string Statistics {get{return "index="+IndexReads+" full="+FullReads+" targeted="+TargetedReads+" names="+TargetedNames+" audits="+Audits+" auditTargeted="+AuditTargeted+" auditNames="+AuditTargetedNames+" quiet="+Quiet+" corrections="+Corrections+" pending="+pendingAudit.Count+" aliasLinked="+AliasLinked+" aliasConservative="+AliasConservative;}}
         internal void Reset(){index=null;rows=null;expiry=null;lastFull=DateTime.MinValue;pendingAudit.Clear();pendingDeadline=DateTime.MinValue;}
         private static Dictionary<string,List<DnsCacheRecord>> Group(IEnumerable<DnsCacheRecord> source)
         {return source.GroupBy(row=>row.Entry,Comparer).ToDictionary(group=>group.Key,group=>group.ToList(),Comparer);}
@@ -40,7 +42,7 @@ namespace RouteMyHide.Windows
         {return source.Values.SelectMany(value=>value).ToList();}
         private static HashSet<string> Keys(IEnumerable<DnsCacheRecord> source)
         {return new HashSet<string>(source.Select(row=>row.Key),Comparer);}
-        private void Full(DateTime now,Func<Dictionary<string,DnsIndexEntry>,List<DnsCacheRecord>> readFull,Action<string> log,bool audit,HashSet<string> events)
+        private void Full(DateTime now,Func<Dictionary<string,DnsIndexEntry>,List<DnsCacheRecord>> readFull,Action<string> log,bool audit,HashSet<string> events,Func<Dictionary<string,DnsIndexEntry>> readIndex,Func<Dictionary<string,DnsIndexEntry>,HashSet<string>,List<DnsCacheRecord>> readNames)
         {
             var nextIndex=new Dictionary<string,DnsIndexEntry>(Comparer);
             var fresh=readFull(nextIndex);FullReads++;
@@ -51,15 +53,46 @@ namespace RouteMyHide.Windows
                 var candidate=Flatten(rows);
                 if(!Keys(candidate).SetEquals(Keys(fresh)))
                 {
-                    var secondIndex=new Dictionary<string,DnsIndexEntry>(Comparer);
-                    var second=readFull(secondIndex);FullReads++;
+                    Dictionary<string,DnsIndexEntry> secondIndex;
+                    List<DnsCacheRecord> second;
+                    var freshKeys=Keys(fresh);var candidateKeys=Keys(candidate);
+                    // A missing address always requires the original independent full repeat.
+                    // For extra-only differences the first full read already covers every
+                    // candidate address that remains valid. Recheck only discrepant entries,
+                    // provided the entire index/query plan has remained stable.
+                    var extraNames=new HashSet<string>(candidate.Where(row=>!freshKeys.Contains(row.Key)).Select(row=>row.Entry),Comparer);
+                    bool targeted=false;
+                    if(freshKeys.IsSubsetOf(candidateKeys)&&extraNames.Count>0)
+                    {
+                        var checkIndex=readIndex();IndexReads++;
+                        if(checkIndex.Count==nextIndex.Count&&checkIndex.All(pair=>nextIndex.ContainsKey(pair.Key)&&nextIndex[pair.Key].Signature==pair.Value.Signature))
+                        {
+                            var lookup=new HashSet<string>(extraNames.Where(nextIndex.ContainsKey),Comparer);
+                            var checkedRows=readNames(nextIndex,lookup);
+                            if(checkedRows.All(row=>lookup.Contains(row.Entry)&&candidateKeys.Contains(row.Key)))
+                            {
+                                secondIndex=nextIndex;
+                                second=fresh.Where(row=>!extraNames.Contains(row.Entry)).Concat(checkedRows).ToList();
+                                AuditTargeted++;AuditTargetedNames+=lookup.Count;
+                                targeted=true;
+                            }
+                            else {secondIndex=null;second=null;}
+                        }
+                        else {secondIndex=null;second=null;}
+                    }
+                    else {secondIndex=null;second=null;}
+                    if(!targeted)
+                    {
+                        secondIndex=new Dictionary<string,DnsIndexEntry>(Comparer);
+                        second=readFull(secondIndex);FullReads++;
+                    }
                     string detail;
                     if(!DnsCacheReader.Equivalent(fresh,candidate,second,out detail))
                     {
                         // Always publish the fresh full snapshot immediately. ETW is buffered,
                         // so allow a short grace only to classify concurrent changes, not to retain stale addresses.
                         Corrections++;
-                        var actual=Keys(candidate);var stable=Keys(fresh);stable.IntersectWith(Keys(second));
+                        var actual=candidateKeys;var stable=Keys(fresh);stable.IntersectWith(Keys(second));
                         var possible=Keys(fresh);possible.UnionWith(Keys(second));
                         var differences=second.Where(row=>stable.Contains(row.Key)&&!actual.Contains(row.Key))
                             .Concat(candidate.Where(row=>!possible.Contains(row.Key)));
@@ -74,7 +107,7 @@ namespace RouteMyHide.Windows
                             else pendingAudit.Add(group.Key,related);
                         }
                         if(pendingAudit.Count!=0&&pendingDeadline==DateTime.MinValue)pendingDeadline=now.AddSeconds(3);
-                        log("DNS INCREMENTAL audit corrected full snapshot | "+detail+" | pending explanation="+pendingAudit.Count);
+                        log("DNS INCREMENTAL audit corrected snapshot | confirmation="+(targeted?"targeted":"full")+" | "+detail+" | pending explanation="+pendingAudit.Count);
                     }
                     fresh=second;nextIndex=secondIndex;
                 }
@@ -94,7 +127,7 @@ namespace RouteMyHide.Windows
             Func<Dictionary<string,DnsIndexEntry>> readIndex,Func<Dictionary<string,DnsIndexEntry>,HashSet<string>,List<DnsCacheRecord>> readNames,
             Func<Dictionary<string,DnsIndexEntry>,List<DnsCacheRecord>> readFull,Action<string> log)
         {
-            if(!Ready||now<lastFull){Full(now,readFull,log,false,events);return Flatten(rows);}
+            if(!Ready||now<lastFull){Full(now,readFull,log,false,events,readIndex,readNames);return Flatten(rows);}
             var current=readIndex();IndexReads++;
             if(pendingAudit.Count!=0)
             {
@@ -163,7 +196,7 @@ namespace RouteMyHide.Windows
             else Quiet++;
             index=current;
             // A full read is an independent guard against changes invisible to the index/ETW.
-            if(now-lastFull>=TimeSpan.FromSeconds(AuditSeconds))Full(now,readFull,log,true,events);
+            if(now-lastFull>=TimeSpan.FromSeconds(AuditSeconds))Full(now,readFull,log,true,events,readIndex,readNames);
             return Flatten(rows);
         }
     }

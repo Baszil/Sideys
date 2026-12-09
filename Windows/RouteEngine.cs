@@ -4,22 +4,65 @@ using System.IO;
 using System.Linq;
 using System.Net;
 using System.Runtime.Serialization;
+using System.Runtime.Serialization.Json;
 using RouteMyHide.Core;
 
 namespace RouteMyHide.Windows
 {
     [DataContract] internal sealed class OwnedRoute
     {
-        [DataMember] public string Address {get;set;}
-        [DataMember] public string Gateway {get;set;}
-        [DataMember] public ulong Luid {get;set;}
-        [DataMember] public uint Metric {get;set;}
-        [DataMember] public uint Protocol {get;set;}
+        [DataMember] public string Address {get;private set;}
+        [DataMember] public string Gateway {get;private set;}
+        [DataMember] public ulong Luid {get;private set;}
+        [DataMember] public uint Metric {get;private set;}
+        [DataMember] public uint Protocol {get;private set;}
+        internal OwnedRoute(string address,string gateway,ulong luid,uint metric,uint protocol)
+        {Address=address;Gateway=gateway;Luid=luid;Metric=metric;Protocol=protocol;}
         internal bool Key(NativeRoutes.RouteRow route)
         {
             return route.InterfaceLuid==Luid&&NativeRoutes.HostRoute(route,IPAddress.Parse(Address))&&route.NextHop.Address().GetAddressBytes().SequenceEqual(IPAddress.Parse(Gateway).GetAddressBytes());
         }
         internal bool Owns(NativeRoutes.RouteRow route) { return Key(route)&&route.Metric==Metric&&route.Protocol==Protocol; }
+    }
+    // Same JSON array format as all previous releases. Each immutable ownership
+    // record is serialized once; every mutation still publishes a complete atomic,
+    // flushed snapshot BEFORE CreateIpForwardEntry2. No batch of uncreated intents.
+    internal sealed class OwnedRouteJournal
+    {
+        private readonly string path;
+        private readonly DataContractJsonSerializer serializer=new DataContractJsonSerializer(typeof(OwnedRoute));
+        private Dictionary<OwnedRoute,byte[]> encoded=new Dictionary<OwnedRoute,byte[]>();
+        internal int SerializedRecords {get;private set;}
+        internal OwnedRouteJournal(string path){this.path=path;}
+        internal void Save(List<OwnedRoute> records)
+        {
+            var next=new Dictionary<OwnedRoute,byte[]>();
+            // Build the complete image before touching the prior journal.
+            using(var image=new MemoryStream())
+            {
+                image.WriteByte((byte)'[');
+                bool first=true;
+                foreach(var record in records)
+                {
+                    byte[] bytes;
+                    if(!encoded.TryGetValue(record,out bytes))
+                    {
+                        using(var single=new MemoryStream()){serializer.WriteObject(single,record);bytes=single.ToArray();}
+                        SerializedRecords++;
+                    }
+                    next.Add(record,bytes);
+                    if(!first)image.WriteByte((byte)',');first=false;
+                    image.Write(bytes,0,bytes.Length);
+                }
+                image.WriteByte((byte)']');
+                Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path)));
+                string temporary=path+".tmp";
+                using(var stream=new FileStream(temporary,FileMode.Create,FileAccess.Write,FileShare.None))
+                {stream.Write(image.GetBuffer(),0,checked((int)image.Length));stream.Flush(true);}
+                if(File.Exists(path))File.Replace(temporary,path,null);else File.Move(temporary,path);
+            }
+            encoded=next;
+        }
     }
     internal sealed class RouteDisplay
     {
@@ -52,6 +95,7 @@ namespace RouteMyHide.Windows
     internal sealed class RouteEngine
     {
         private readonly string ledgerPath;
+        private readonly OwnedRouteJournal journal;
         private readonly Action<string> log;
         private List<OwnedRoute> owned;
         private readonly Discovery discovery=new Discovery();
@@ -119,11 +163,11 @@ namespace RouteMyHide.Windows
         private readonly Dictionary<string,string> reportedProblems=new Dictionary<string,string>();
         public RouteEngine(string folder,Action<string> logger)
         {
-            ledgerPath=Path.Combine(folder,"owned-routes.json"); log=logger;
+            ledgerPath=Path.Combine(folder,"owned-routes.json"); journal=new OwnedRouteJournal(ledgerPath); log=logger;
             owned=File.Exists(ledgerPath)?JsonFile.Load<List<OwnedRoute>>(ledgerPath):new List<OwnedRoute>();
             if(owned==null||owned.Any(record=>record==null||record.Protocol!=NativeRoutes.RouteProtocol||record.Metric!=NativeRoutes.RouteMetric||!Discovery.PublicAddress(IPAddress.Parse(record.Address))||record.Luid==0||IPAddress.Parse(record.Gateway).AddressFamily!=IPAddress.Parse(record.Address).AddressFamily)) throw new IOException("Некорректный журнал собственных маршрутов. Автоматическое удаление заблокировано: "+ledgerPath);
         }
-        private void Save() { JsonFile.Save(ledgerPath,owned); }
+        private void Save() { journal.Save(owned); }
         private void Forget(OwnedRoute record) { owned.Remove(record); try { Save(); } catch { owned.Add(record); throw; } }
         private bool Remove(OwnedRoute record,List<NativeRoutes.RouteRow> table)
         {
@@ -149,7 +193,7 @@ namespace RouteMyHide.Windows
         private string Add(IPAddress address,IPAddress gateway,uint index,ulong luid,List<NativeRoutes.RouteRow> table)
         {
             var route=NativeRoutes.CreateRow(address,gateway,index,luid);
-            var record=new OwnedRoute {Address=address.ToString(),Gateway=gateway.ToString(),Luid=luid,Metric=route.Metric,Protocol=route.Protocol};
+            var record=new OwnedRoute(address.ToString(),gateway.ToString(),luid,route.Metric,route.Protocol);
             // Intent is durable before modification. Existing routes are never adopted.
             if(NativeRoutes.ExactExists(route,record.Key)) return "Чужой маршрут";
             owned.Add(record); try { Save(); } catch { owned.Remove(record); throw; }

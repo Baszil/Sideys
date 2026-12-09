@@ -1,4 +1,4 @@
-﻿# RC13: checkpointed build, functional suite, OFF, ON, cleanup and ZIP.
+﻿# RC14: checkpointed build, functional suite, OFF, ON, cleanup and ZIP.
 param([switch]$Fresh,[switch]$ElevatedRun,[string]$RunRoot,[string]$ExpectedSid)
 # Single UAC for the complete pipeline; Chrome is delegated to the original ordinary user.
 $ErrorActionPreference='Stop'
@@ -8,7 +8,7 @@ $launchIdentity=[Security.Principal.WindowsIdentity]::GetCurrent()
 $launchPrincipal=New-Object Security.Principal.WindowsPrincipal($launchIdentity)
 $launchElevated=$launchPrincipal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 if(-not $launchElevated -and -not $ElevatedRun){
-    $launchRoot=Join-Path $reports ('RC13-Complete-'+(Get-Date -Format 'yyyyMMdd-HHmmssfff'))
+    $launchRoot=Join-Path $reports ('RC14-Complete-'+(Get-Date -Format 'yyyyMMdd-HHmmssfff'))
     $launchFunctional=Join-Path $launchRoot 'functional'
     [void][IO.Directory]::CreateDirectory($launchFunctional)
     $launchArgs=@('-NoProfile','-ExecutionPolicy','Bypass','-File',('"'+$PSCommandPath+'"'),'-ElevatedRun','-RunRoot',('"'+$launchRoot+'"'),'-ExpectedSid',$launchIdentity.User.Value)
@@ -22,7 +22,7 @@ if(-not $launchElevated -and -not $ElevatedRun){
         }
     }
     try{
-        Write-Host 'Sideys RC13: confirm ONE Windows UAC prompt. All privileged stages inherit the elevated token.'
+        Write-Host 'Sideys RC14: confirm ONE Windows UAC prompt. All privileged stages inherit the elevated token.'
         $coordinator=Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -ArgumentList $launchArgs -Verb RunAs -PassThru
         while(-not $coordinator.HasExited){
             if(-not $browserLaunched -and (Test-Path -LiteralPath (Join-Path $launchFunctional 'browser-worker-request.txt'))){
@@ -54,9 +54,9 @@ if($ElevatedRun){
     if($launchIdentity.User.Value -ne $ExpectedSid){throw 'UAC used a different Windows account; no tests started.'}
     if(-not $RunRoot){throw 'Run root missing.'}
     $fullRoot=[IO.Path]::GetFullPath($RunRoot)
-    if([IO.Path]::GetDirectoryName($fullRoot) -ne [IO.Path]::GetFullPath($reports) -or [IO.Path]::GetFileName($fullRoot) -notmatch '^RC13-Complete-\d{8}-\d{9}$'){throw 'Invalid run root.'}
+    if([IO.Path]::GetDirectoryName($fullRoot) -ne [IO.Path]::GetFullPath($reports) -or [IO.Path]::GetFileName($fullRoot) -notmatch '^RC14-Complete-\d{8}-\d{9}$'){throw 'Invalid run root.'}
     $root=$fullRoot
-}else{$root=Join-Path $reports ('RC13-Complete-'+(Get-Date -Format 'yyyyMMdd-HHmmssfff'))}
+}else{$root=Join-Path $reports ('RC14-Complete-'+(Get-Date -Format 'yyyyMMdd-HHmmssfff'))}
 $previous=$null
 $functional=Join-Path $root 'functional';$cpu=Join-Path $root 'cpu'
 [void][IO.Directory]::CreateDirectory($functional);[void][IO.Directory]::CreateDirectory($cpu)
@@ -87,7 +87,7 @@ try{
     $elevated=$principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
     if(-not $ElevatedRun){Say 'WARN: already elevated; isolated Chrome tests will be skipped. For full browser coverage run normally.'}
     else{Say '[UAC] Elevated coordinator verified; browser worker uses original user token.'}
-    Say 'Sideys RC13 | COMPLETE: build + regression + ordinary WPF CPU benchmark'
+    Say 'Sideys RC14 | COMPLETE: build + regression + ordinary WPF CPU benchmark'
     Say 'VPN remains unchanged. No further UAC prompts in this run. At finish the bypass is OFF.'
     $sourceHash=Source-Fingerprint
     [IO.File]::WriteAllText((Join-Path $root 'source.sha256'),$sourceHash)
@@ -96,7 +96,7 @@ try{
     $exe=Join-Path $PSScriptRoot 'bin\Release\Sideys.exe'
     $resume=$false
     if(-not $Fresh){
-        $previous=Get-ChildItem -LiteralPath $reports -Directory -Filter 'RC13-Complete-*' | Where-Object {
+        $previous=Get-ChildItem -LiteralPath $reports -Directory -Filter 'RC14-Complete-*' | Where-Object {
             $candidateSource=Join-Path $_.FullName 'source.sha256'
             $candidateBuild=Join-Path $_.FullName 'functional\build.sha256'
             $_.FullName -ne $root -and (Test-Path -LiteralPath $candidateSource) -and (Test-Path -LiteralPath $candidateBuild) -and [IO.File]::ReadAllText($candidateSource) -eq $sourceHash
@@ -114,7 +114,7 @@ try{
         $profileMatches=(Test-Path -LiteralPath $oldProfile) -and [IO.File]::ReadAllText($oldProfile) -eq $profileHash
         if($sourceMatches -and (Test-Path -LiteralPath $oldBuild) -and (Test-Path -LiteralPath $exe)){
             $candidate=[IO.File]::ReadAllText($oldBuild).Trim()
-            if([Diagnostics.FileVersionInfo]::GetVersionInfo($exe).FileVersion -eq '1.0.0.13' -and (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash -eq $candidate){$buildHash=$candidate}
+            if([Diagnostics.FileVersionInfo]::GetVersionInfo($exe).FileVersion -eq '1.0.0.14' -and (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash -eq $candidate){$buildHash=$candidate}
         }
         if($buildHash){
             Say 'RESUME: successful build retained, exact SHA256 verified.'
@@ -140,7 +140,7 @@ try{
                 Say ('[1/2] RESUME: completed functional suite retained from '+$previous.FullName)
             }
         }
-        if(-not $resume){Say 'Functional checkpoint unavailable or inputs changed; RC13 regression required. Earlier versions never substitute for RC13.'}
+        if(-not $resume){Say 'Functional checkpoint unavailable or inputs changed; RC14 regression required. Earlier versions never substitute for RC14.'}
     }
     if(-not $resume){
         Say '[1/2] Regression suite: native routes, recovery and browser tests.'

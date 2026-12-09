@@ -1,7 +1,7 @@
 ﻿param([ValidateSet('','normal','before-reconnect','after-reconnect','before-reboot','after-reboot','dns','bypass-off','other')][string]$Stage='')
 $ErrorActionPreference='Stop'
 if (!$Stage) {
-    Write-Host 'Sideys 1.0 RC13 - practical state capture (read-only)'
+    Write-Host 'Sideys 1.0 RC14 - practical state capture (read-only)'
     Write-Host '1. Normal operation / browser check'
     Write-Host '2. Before VPN reconnect'
     Write-Host '3. After VPN reconnect'
