@@ -1,0 +1,135 @@
+{
+  "schemaVersion": 1,
+  "groups": [
+    {
+      "name": "Ozon",
+      "enabled": true,
+      "domains": [
+        "ozon.ru",
+        "ozone.ru",
+        "ozonru.me",
+        "ozon.com",
+        "ozonusercontent.com"
+      ],
+      "hosts": [
+        "www.ozon.ru",
+        "cdn1.ozonusercontent.com",
+        "cdn2.ozone.ru",
+        "st.ozone.ru",
+        "vp-1.ozone.ru",
+        "io.ozone.ru",
+        "vr-1.ozone.ru",
+        "ir.ozone.ru",
+        "v-1.ozone.ru",
+        "ir-13.ozone.ru",
+        "ir-14.ozone.ru",
+        "gost.stg.ozonru.me"
+      ],
+      "addresses": []
+    },
+    {
+      "name": "Яндекс",
+      "enabled": true,
+      "domains": [
+        "yandex.ru",
+        "yandex.com",
+        "yandex.net",
+        "ya.ru",
+        "yastatic.net",
+        "go.yandex",
+        "ya.cc"
+      ],
+      "hosts": [
+        "www.yandex.ru",
+        "www.ya.ru",
+        "passport.yandex.ru",
+        "avatars.mds.yandex.net",
+        "yastatic.net",
+        "market.yandex.ru",
+        "mail.yandex.ru",
+        "go.yandex",
+        "taxi.yandex.ru",
+        "taxi.yandex.com",
+        "eda.yandex.ru",
+        "ya.cc"
+      ],
+      "addresses": []
+    },
+    {
+      "name": "Wildberries",
+      "enabled": true,
+      "domains": [
+        "wildberries.ru",
+        "wb.ru",
+        "wbbasket.ru",
+        "wbstatic.net",
+        "wbstatic.ru"
+      ],
+      "hosts": [
+        "www.wildberries.ru",
+        "www.wb.ru",
+        "static-basket-01.wbbasket.ru",
+        "basket-01.wbbasket.ru",
+        "basket-02.wbbasket.ru"
+      ],
+      "addresses": []
+    },
+    {
+      "name": "AliExpress",
+      "enabled": true,
+      "domains": [
+        "aliexpress.ru",
+        "aliexpress.com",
+        "alicdn.com",
+        "aliexpress-media.com",
+        "alibaba.com",
+        "aestatic.net"
+      ],
+      "hosts": [
+        "www.aliexpress.ru",
+        "www.aliexpress.com",
+        "ae01.alicdn.com",
+        "ae-pic-a1.aliexpress-media.com",
+        "login.aliexpress.com",
+        "login.aliexpress.ru",
+        "acs.aliexpress.ru",
+        "wapi.aliexpress.ru",
+        "st.aliexpress.ru",
+        "api.aliexpress.ru",
+        "m.aliexpress.ru",
+        "ae01.alicdn.aliexpress.ru",
+        "st.aestatic.net"
+      ],
+      "addresses": []
+    },
+    {
+      "name": "Авито",
+      "enabled": false,
+      "domains": [
+        "avito.ru",
+        "avito.st"
+      ],
+      "hosts": [
+        "www.avito.ru"
+      ],
+      "addresses": []
+    },
+    {
+      "name": "Райффайзенбанк",
+      "enabled": false,
+      "domains": [
+        "raiffeisen.ru"
+      ],
+      "hosts": [
+        "www.rbo.raiffeisen.ru",
+        "id.business.raiffeisen.ru",
+        "api.sme.raiffeisen.ru",
+        "back.rbo.raiffeisen.ru",
+        "sso.rbo.raiffeisen.ru",
+        "cdn.rbo.raiffeisen.ru",
+        "sessions.raiffeisen.ru"
+      ],
+      "addresses": []
+    }
+  ]
+}

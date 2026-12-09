@@ -1,0 +1,29 @@
+# Build products / IDE state
+[Bb]in/
+[Oo]bj/
+.vs/
+*.user
+*.suo
+*.pdb
+*.apk
+*.aab
+.gradle/
+**/build/
+local.properties
+# Local test and diagnostic data
+TestReports/
+*.etl
+*.log
+# Private runtime state and VPN material
+rules.json
+windows-settings.json
+owned-routes*
+*.wal
+*.ovpn
+*.p12
+*.pfx
+*.key
+*.pem
+*.jks
+*.keystore
+.env

@@ -1,0 +1,81 @@
+﻿<Project ToolsVersion="15.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003" DefaultTargets="Build">
+  <PropertyGroup>
+    <Configuration Condition=" '$(Configuration)' == '' ">Release</Configuration>
+    <Platform Condition=" '$(Platform)' == '' ">AnyCPU</Platform>
+    <ProjectGuid>{49BE792B-903F-4F87-936C-6FA081678A14}</ProjectGuid>
+    <ProjectTypeGuids>{60DC8134-EBA5-43B8-BCC9-BB4BC16C2548};{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}</ProjectTypeGuids>
+    <OutputType>WinExe</OutputType>
+    <RootNamespace>RouteMyHideApp</RootNamespace>
+    <AssemblyName>Sideys</AssemblyName>
+    <ApplicationIcon>Sideys.ico</ApplicationIcon>
+    <TargetFrameworkVersion>v4.8</TargetFrameworkVersion>
+    <TargetFrameworkProfile></TargetFrameworkProfile>
+    <LangVersion>5</LangVersion>
+    <PlatformTarget>AnyCPU</PlatformTarget>
+    <Prefer32Bit>false</Prefer32Bit>
+    <FileAlignment>512</FileAlignment>
+    <AutoGenerateBindingRedirects>true</AutoGenerateBindingRedirects>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+  </PropertyGroup>
+  <PropertyGroup Condition=" '$(Configuration)' == 'Debug' ">
+    <DebugSymbols>true</DebugSymbols><DebugType>full</DebugType><Optimize>false</Optimize>
+    <OutputPath>bin\Debug\</OutputPath><DefineConstants>DEBUG;TRACE</DefineConstants>
+  </PropertyGroup>
+  <PropertyGroup Condition=" '$(Configuration)' == 'Release' ">
+    <DebugType>pdbonly</DebugType><Optimize>true</Optimize>
+    <OutputPath>bin\Release\</OutputPath><DefineConstants>TRACE</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="Microsoft.CSharp"/><Reference Include="System"/><Reference Include="System.Core"/><Reference Include="System.Xml"/>
+    <Reference Include="System.Runtime.Serialization"/><Reference Include="System.Management"/><Reference Include="System.Windows.Forms"/><Reference Include="System.Drawing"/>
+    <Reference Include="System.Xaml"/><Reference Include="WindowsBase"/>
+    <Reference Include="PresentationCore"/><Reference Include="PresentationFramework"/>
+  </ItemGroup>
+  <ItemGroup>
+    <ApplicationDefinition Include="App.xaml"><Generator>MSBuild:Compile</Generator><SubType>Designer</SubType></ApplicationDefinition>
+    <Page Include="MainWindow.xaml"><Generator>MSBuild:Compile</Generator><SubType>Designer</SubType></Page>
+    <Compile Include="App.xaml.cs"><DependentUpon>App.xaml</DependentUpon></Compile>
+    <Compile Include="MainWindow.xaml.cs"><DependentUpon>MainWindow.xaml</DependentUpon></Compile>
+    <Compile Include="Core\Rules.cs"/>
+    <Compile Include="Core\CatalogUpdates.cs"/>
+    <Compile Include="Windows\ComparisonDiagnostics.cs"/>
+    <Compile Include="Windows\NativeRoutes.cs"/>
+    <Compile Include="Windows\NetworkRecovery.cs"/>
+    <Compile Include="MainWindow.Network.cs"/>
+    <Compile Include="MainWindow.Benchmark.cs"/>
+    <Compile Include="Windows\Discovery.cs"/>
+    <Compile Include="Windows\DnsCacheReader.cs"/>
+    <Compile Include="Windows\DnsApiCacheReader.cs"/>
+    <Compile Include="Windows\IncrementalDnsSnapshot.cs"/>
+    <Compile Include="Windows\ProfileRc11.cs"/>
+    <None Include="RC13_Complete.cmd"/><None Include="RC13_Complete.ps1"/>
+    <Compile Include="Windows\DnsEtwSignal.cs"/>
+    <Compile Include="Windows\DnsAnswerChanges.cs"/>
+    <Compile Include="Windows\ActivityObserver.cs"/>
+    <Compile Include="Windows\DnsEventObserver.cs"/>
+    <Compile Include="MainWindow.Dns.cs"/>
+    <Compile Include="ActivityRow.cs"/>
+    <Compile Include="MainWindow.Activity.cs"/>
+    <Compile Include="MainWindow.Daily.cs"/>
+    <Compile Include="Windows\StartupTask.cs"/>
+    <Compile Include="Windows\RuntimeSupport.cs"/>
+    <Compile Include="Windows\Diagnostics.cs"/>
+    <Compile Include="Windows\RouteIntegration.cs"/>
+    <Compile Include="Windows\TestAll.cs"/>
+    <Compile Include="MainWindow.Test.cs"/>
+    <None Include="BenchmarkWorker.ps1"/><None Include="CaptureState.cmd"/><None Include="CaptureState.ps1"/><None Include="TestAll.ps1"/><None Include="TestBuild.ps1"/>
+    <Compile Include="Windows\UdpObserver.cs"/>
+    <Compile Include="MainWindow.Advanced.cs"/>
+    <Compile Include="Core\RelatedDomains.cs"/>
+    <Compile Include="MainWindow.Related.cs"/>
+    <Compile Include="Windows\RouteEngine.cs"/>
+    <Compile Include="Windows\ThreadCpuClock.cs"/>
+    <Compile Include="AssemblyInfo.cs"/>
+    <Compile Include="Windows\LegacyProxy.cs"/>
+    <Resource Include="SideysWindow.png"/>
+    <None Include="App.config"/>
+    <None Include="app.manifest"/><Content Include="catalog.json"><CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory></Content>
+    <None Include="README.txt"/><None Include="Build.cmd"/><None Include="Run.cmd"/>
+  </ItemGroup>
+  <Import Project="$(MSBuildToolsPath)\Microsoft.CSharp.targets" />
+</Project>
