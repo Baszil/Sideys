@@ -1,6 +1,8 @@
 ﻿# Windows PowerShell 5.1. Single UAC, focused RC17 regression, ordinary CPU, cleanup and report.
 param([switch]$Fresh,[switch]$ElevatedRun,[string]$RunRoot,[string]$ExpectedSid)
 $ErrorActionPreference='Stop'
+. (Join-Path $PSScriptRoot 'scripts\Version.ps1')
+$sourceVersion=Get-SideysVersion
 Set-Location -LiteralPath $PSScriptRoot
 $reports=Join-Path $PSScriptRoot 'TestReports'
 [void][IO.Directory]::CreateDirectory($reports)
@@ -14,7 +16,7 @@ if(-not $elevated -and -not $ElevatedRun){
     if($Fresh){$launchArgs+='-Fresh'}
     $coordinator=$null;$launchCode=1
     try{
-        Write-Host 'Sideys RC17: confirm ONE Windows UAC prompt. No browser tests or WPR.'
+        Write-Host ('Sideys '+$sourceVersion.Version+': confirm ONE Windows UAC prompt. No browser tests or WPR.')
         $coordinator=Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -ArgumentList $launchArgs -Verb RunAs -PassThru
         $coordinator.WaitForExit();$coordinator.Refresh();$launchCode=$coordinator.ExitCode
     }catch{Write-Host ('LAUNCH ERROR: '+$_.Exception.Message);[IO.File]::WriteAllText((Join-Path $launchRoot 'launch-error.txt'),$_.Exception.ToString())}
@@ -37,7 +39,7 @@ $summary=Join-Path $root 'COMPLETE.txt';$result=1;$functionalCode=$null;$cpuCode
 function Say([string]$line){Write-Host $line;[IO.File]::AppendAllText($summary,$line+[Environment]::NewLine,$encoding)}
 function Source-Fingerprint {
     $files=@(Get-ChildItem -LiteralPath $PSScriptRoot -File | Where-Object {$_.Extension -in @('.cs','.xaml','.csproj','.sln','.config','.manifest','.json','.ps1','.cmd','.ico','.png','.sha256')})
-    foreach($sub in @('Core','Windows')){$files+=@(Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot $sub) -Recurse -File)}
+    foreach($sub in @('Core','Windows','scripts')){$files+=@(Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot $sub) -Recurse -File)}
     $lines=foreach($file in ($files | Sort-Object FullName)){$file.FullName.Substring($PSScriptRoot.Length).TrimStart('\')+'|'+(Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash}
     $sha=[Security.Cryptography.SHA256]::Create()
     try{return ([BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes(($lines -join "`n"))))).Replace('-','')}finally{$sha.Dispose()}
@@ -84,30 +86,30 @@ function Invoke-CpuWorker([string]$destination,[string]$resumeFrom){
 try{
     $runLock=[IO.File]::Open((Join-Path $reports 'RC6-complete.lock'),[IO.FileMode]::OpenOrCreate,[IO.FileAccess]::ReadWrite,[IO.FileShare]::None)
     $probe=[IO.File]::Open((Join-Path $reports 'RC6-cpu-worker.lock'),[IO.FileMode]::OpenOrCreate,[IO.FileAccess]::ReadWrite,[IO.FileShare]::None);$probe.Dispose()
-    Say 'Sideys RC17 | one UAC | focused regression + ordinary WPF CPU benchmark.'
+    Say ('Sideys '+$sourceVersion.Version+' | one UAC | focused regression + ordinary WPF CPU benchmark.')
     Say 'VPN unchanged. No WPR, no repeated browser tests, no manual bypass toggle. At finish bypass is OFF.'
     Say 'RC16 ordinary reference: OFF .103%; ON .768%; enable-to-end 1.064% one logical core. RC15 enable-to-end 1.422%.'
     $sourceHash=Source-Fingerprint;$profileHash=User-Fingerprint
     [IO.File]::WriteAllText((Join-Path $root 'source.sha256'),$sourceHash)
     [IO.File]::WriteAllText((Join-Path $root 'profile.sha256'),$profileHash)
     $exe=Join-Path $PSScriptRoot 'bin\Release\Sideys.exe'
-    if(-not $Fresh -and (Test-Path -LiteralPath $exe) -and [Diagnostics.FileVersionInfo]::GetVersionInfo($exe).FileVersion -eq '1.0.0.17'){
+    if(-not $Fresh -and (Test-Path -LiteralPath $exe) -and [Diagnostics.FileVersionInfo]::GetVersionInfo($exe).FileVersion -eq $sourceVersion.FileVersion){
         $currentHash=(Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash
         $previous=Get-ChildItem -LiteralPath $reports -Directory -Filter 'RC17-Complete-*' | Where-Object {
             $candidateSource=Join-Path $_.FullName 'source.sha256';$candidateBuild=Join-Path $_.FullName 'functional\build.sha256'
             $_.FullName -ne $root -and (Test-Path -LiteralPath $candidateSource) -and (Test-Path -LiteralPath $candidateBuild) -and [IO.File]::ReadAllText($candidateSource).Trim() -eq $sourceHash -and [IO.File]::ReadAllText($candidateBuild).Trim() -eq $currentHash
         } | Sort-Object Name -Descending | Select-Object -First 1
     }
-    Say '[1/3] Close previous Sideys normally; verify or build RC17.'
+    Say ('[1/3] Close previous Sideys normally; verify or build '+$sourceVersion.Version+'.')
     if($previous){
-        $buildHash=$currentHash;Say ('RESUME: exact RC17 build retained from '+$previous.FullName)
+        $buildHash=$currentHash;Say ('RESUME: exact build retained from '+$previous.FullName)
         $oldBuildLog=Join-Path $previous.FullName 'functional\build.txt';if(Test-Path -LiteralPath $oldBuildLog){Copy-Item -LiteralPath $oldBuildLog -Destination $functional}
         Invoke-Build $true
     }else{
         Invoke-Build $true
         Invoke-Build $false
     }
-    if([Diagnostics.FileVersionInfo]::GetVersionInfo($exe).FileVersion -ne '1.0.0.17'){throw 'Wrong executable version.'}
+    if([Diagnostics.FileVersionInfo]::GetVersionInfo($exe).FileVersion -ne $sourceVersion.FileVersion){throw 'Wrong executable version.'}
     $verifiedHash=(Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash
     if($buildHash -and $verifiedHash -ne $buildHash){throw 'Resume executable changed during close.'}
     $buildHash=$verifiedHash;[IO.File]::WriteAllText((Join-Path $functional 'build.sha256'),$buildHash);Say ('EXE SHA256: '+$buildHash)

@@ -14,7 +14,11 @@ Sideys routes selected domains outside an existing VPN while leaving other traff
 - Persist route ownership in a write-ahead journal and recover owned routes after interruption.
 - Keep local rules and settings separate from the bundled catalog.
 
-## Windows quick start
+## Download
+
+Download the ready-to-run Windows ZIP from [GitHub Releases](https://github.com/Baszil/Sideys/releases/latest). Extract all files into one folder and run `Sideys.exe`; .NET Framework 4.8 and administrator rights are required. No Visual Studio is needed for the packaged build. The executable is not Authenticode-signed.
+
+## Build from source
 
 Requires Windows, Visual Studio 2022 Build Tools or Visual Studio with .NET desktop development and the .NET Framework 4.8 targeting pack. Git for Windows is needed for repository operations.
 
@@ -25,9 +29,9 @@ Requires Windows, Visual Studio 2022 Build Tools or Visual Studio with .NET desk
 
 User data lives in `%LOCALAPPDATA%\RouteMyHide` for compatibility with earlier versions. Do not manually delete the ownership journal or downgrade to a pre-RC15 build while that journal exists. `catalog.json` is the bundled default, not the user's live rules.
 
-## Current status: Windows RC17 (1.0.0.17)
+## Windows 1.x — performance
 
-RC17 is the working release candidate, not a final 1.0 release. The ordinary WPF benchmark on 9 December 2026 met both CPU targets:
+The first public release uses the RC17 networking engine without algorithm changes. The ordinary WPF benchmark of RC17 on 9 December 2026 met both CPU targets:
 
 | Metric | RC17 |
 | --- | ---: |
@@ -44,10 +48,10 @@ IP routing is not a per-request domain firewall. Shared IPs, application-specifi
 
 ## Android
 
-An Android edition is planned, not implemented in this repository yet. The rule catalog and domain-matching semantics can be shared, but Android needs a separate networking design. Windows RC17 remains the baseline.
+An Android edition is planned, not implemented in this repository yet. The rule catalog and domain-matching semantics can be shared, but Android needs a separate networking design. Windows remains the baseline.
 
 ## Repository
 
 `Core/` contains rule and catalog logic; `Windows/` contains the Windows networking engine; the root contains the WPF app and build scripts. `RC17_Complete.cmd` is retained for focused regression and benchmark reproduction, not required for normal use.
 
-Historical tags `rc13`, `rc14`, `rc14-profile-fix01`, `rc15`, `rc16` and `rc17` refer to imported source snapshots, not the original granular development commits. See [Git workflow](docs/Git-workflow.md). No license has been selected; no permission to redistribute is implied.
+Historical tags `rc13`, `rc14`, `rc14-profile-fix01`, `rc15`, `rc16` and `rc17` refer to imported source snapshots, not the original granular development commits. See [Git workflow](docs/Git-workflow.md). Licensed under the [MIT License](LICENSE). See [release workflow](docs/Release.md) for versioning and publication.

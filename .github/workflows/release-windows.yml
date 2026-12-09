@@ -1,0 +1,36 @@
+name: Release Windows
+on:
+  push:
+    tags:
+      - 'v*'
+permissions:
+  contents: read
+concurrency:
+  group: windows-release-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  release:
+    runs-on: windows-2022
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout tagged source
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Compile and package
+        shell: powershell
+        run: .\scripts\Build-Release.ps1 -Tag $env:GITHUB_REF_NAME
+      - name: Publish release and checksum
+        shell: powershell
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          . .\scripts\Version.ps1
+          $version = Get-SideysVersion
+          $out = 'bin\release-package'
+          $zip = Join-Path $out "Sideys-$($version.Version)-Windows.zip"
+          gh release create $version.Tag $zip ($zip+'.sha256') --verify-tag --title "Sideys $($version.Version)" --notes-file (Join-Path $out 'release-notes.md') --latest
+          if ($LASTEXITCODE -ne 0) { throw "GitHub release failed: $LASTEXITCODE" }

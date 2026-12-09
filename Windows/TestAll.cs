@@ -392,7 +392,7 @@ namespace RouteMyHide.Windows
             Directory.CreateDirectory(reportFolder);
             using(var report=new Report(Path.Combine(reportFolder,"engine.txt")))
             {
-                report.Write("Sideys RC17 | seed ordering, WMI projection, affected bootstrap and host index regression; RC15 WAL and RC16 plan evidence retained.");
+                report.Write(SideysVersion.DisplayName+" | seed ordering, WMI projection, affected bootstrap and host index regression; RC15 WAL and RC16 plan evidence retained.");
                 bool canRecover=false;
                 try
                 {
@@ -424,7 +424,7 @@ namespace RouteMyHide.Windows
             Directory.CreateDirectory(reportFolder);
             using(var report=new Report(Path.Combine(reportFolder,"dns-preflight.txt")))
             {
-                report.Write("Sideys RC17 | read-only DNS reader preflight; no routes or DNS settings changed");
+                report.Write(SideysVersion.DisplayName+" | read-only DNS reader preflight; no routes or DNS settings changed");
                 report.Step("Caller identity and ABI",delegate {
                     using(var identity=WindowsIdentity.GetCurrent()) Need(identity.User.Value==callerSid,"Elevation used a different Windows account.");
                     Need(EmptyLedger(),"Existing route journal is not empty. Recover in the application first.");
@@ -480,7 +480,7 @@ namespace RouteMyHide.Windows
             Directory.CreateDirectory(reportFolder);
             using(var report=new Report(Path.Combine(reportFolder,"ui-recheck.txt")))
             {
-                report.Write("Sideys RC17 | isolated UI recheck only");
+                report.Write(SideysVersion.DisplayName+" | isolated UI recheck only");
                 report.Step("Caller identity and empty route journal",delegate {
                     using(var identity=WindowsIdentity.GetCurrent()) Need(identity.User.Value==callerSid,"Elevation used a different Windows account.");
                     Need(EmptyLedger(),"Existing route journal is not empty. Recover in the application first.");
@@ -501,7 +501,7 @@ namespace RouteMyHide.Windows
             Directory.CreateDirectory(reportFolder);
             using(var report=new Report(Path.Combine(reportFolder,"engine.txt")))
             {
-                report.Write("Sideys 1.0 RC17 | TestAll | "+DateTime.Now.ToString("s"));
+                report.Write(SideysVersion.DisplayName+" | TestAll | "+DateTime.Now.ToString("s"));
                 var progress=new InlineProgress(report.Write);
                 RouteEngine active=null;
                 bool ownsTestLedger=false;

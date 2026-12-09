@@ -1,6 +1,8 @@
 ﻿# Windows PowerShell 5.1. Run as the normal desktop user; UAC is used only for the engine.
 param([string]$OutputFolder,[string]$VerifiedBuildHash,[switch]$ExternalBrowser,[switch]$BrowserWorker,[int]$CoordinatorPid)
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'scripts\Version.ps1')
+$sourceVersion=Get-SideysVersion
 Set-Location -LiteralPath $PSScriptRoot
 $encoding = New-Object System.Text.UTF8Encoding($true)
 $reportFolder = if ($OutputFolder) { [IO.Path]::GetFullPath($OutputFolder) } else { Join-Path $PSScriptRoot ('TestReports\' + (Get-Date -Format 'yyyyMMdd-HHmmssfff')) }
@@ -243,7 +245,7 @@ function Wait-ExternalBrowserExit([int]$seconds) {
     return [int][IO.File]::ReadAllText($browserExit)
 }
 try {
-    Write-Report $orchestratorPath ('Sideys 1.0 RC17 | TestAll | ' + (Get-Date -Format 's'))
+    Write-Report $orchestratorPath (('Sideys '+$sourceVersion.Version+' | TestAll | ') + (Get-Date -Format 's'))
     Write-Report $orchestratorPath 'Build closes previous RouteMyHide normally. VPN remains on. At finish bypass is OFF.'
     Write-Report $orchestratorPath 'Active route test includes your enabled groups temporarily. Normal browser profiles are untouched.'
     Write-Report $orchestratorPath 'Two browser passes: normal Windows routing (bypass OFF), then bypass ON. Baseline may already use physical routes. DNS cache can warm between passes; timings are indicative only.'

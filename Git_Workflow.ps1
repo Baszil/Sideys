@@ -14,6 +14,7 @@ function Test-AllowedPath([string]$Path) {
     if ($Path -match '(^|/)(\.git|bin|obj|build|TestReports|TestResults|\.vs|\.gradle|\.idea|secrets?)(/|$)') { return $false }
     if ($Path -match '(^|/)(credentials|secrets?|keystore|signing|local|rules|windows-settings|owned-routes)([.-]|$)') { return $false }
     if ($Path -match '[\x00-\x1f"\\]') { return $false }
+    if ($Path -eq 'LICENSE' -or $Path -match '^\.github/workflows/[A-Za-z0-9_-]+\.ya?ml$') { return $true }
     if ($Path -match '^(\.gitignore|\.gitattributes|catalog\.json|App\.config|app\.manifest|README\.txt|Sideys\.ico|SideysWindow\.png)$') { return $true }
     if ($Path -match '^(?:[^/]+|(?:Core|Windows|docs|scripts|android|shared|assets)/.+)\.(cs|xaml|csproj|sln|ps1|cmd|md|kt|kts|java|xml|gradle|toml|pro|aidl|c|cpp|h|hpp|cmake|png|svg|ico|webp)$') { return $true }
     if ($Path -match '^android/(gradle\.properties|gradlew|gradlew\.bat|gradle/wrapper/gradle-wrapper\.properties|gradle/wrapper/gradle-wrapper\.jar)$') { return $true }

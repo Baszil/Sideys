@@ -1,8 +1,9 @@
-Sideys Windows RC17 (1.0.0.17)
+Sideys for Windows
 
 README.md - English documentation
 README.ru.md - Russian documentation
-Build.cmd - build
+Portable release: extract all files and run Sideys.exe.
+Build.cmd - build from source
 Run.cmd - run
 Git_Publish.cmd - first GitHub publication / push existing commits
 Git_CommitPush.cmd - commit and push changes

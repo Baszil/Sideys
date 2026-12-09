@@ -26,7 +26,7 @@ namespace RouteMyHide.Windows
         {
             int passed=0, failed=0, skipped=0;
             Action<string> write=line=>progress.Report(line);
-            write("Sideys 1.0 RC17 | активный тест | "+DateTime.Now.ToString("s"));
+            write(SideysVersion.DisplayName+" | активный тест | "+DateTime.Now.ToString("s"));
             write("Только TEST-NET / 2001:db8. Трафик не отправляется, VPN не отключается, каталог пользователя не меняется.");
             EmptyLedger(folder);
             var adapter=AdapterChoice.Find().FirstOrDefault(item=>item.Id==adapterId);

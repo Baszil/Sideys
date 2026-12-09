@@ -76,6 +76,7 @@
     <Resource Include="SideysWindow.png"/>
     <None Include="App.config"/>
     <None Include="app.manifest"/><Content Include="catalog.json"><CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory></Content>
+    <None Include="scripts\Version.ps1"/>
     <None Include="README.txt"/><None Include="Build.cmd"/><None Include="Run.cmd"/>
   </ItemGroup>
   <Import Project="$(MSBuildToolsPath)\Microsoft.CSharp.targets" />

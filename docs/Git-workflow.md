@@ -1,6 +1,6 @@
 # Git / GitHub
 
-Репозиторий: `https://github.com/Baszil/Sideys` (private). Создать на GitHub пустым, без README, .gitignore и лицензии. В комплекте уже есть настоящий `.git` с историей снимков RC13–RC17; `git init` не нужен.
+Репозиторий: `https://github.com/Baszil/Sideys`. История снимков RC13–RC17 сохранена; `git init` не нужен. Для выпуска готовой сборки см. [Release.md](Release.md).
 
 1. Распаковать комплект в отдельный постоянный каталог. Не накладывать на старые сборки. Установить Git for Windows, если его нет.
 2. Запустить `Git_Publish.cmd`, подтвердить отправку. При необходимости Git Credential Manager предложит штатную авторизацию GitHub. Скрипт не хранит токены и не требует UAC. Отправляются текущая ветка и достижимые аннотированные теги.
@@ -11,4 +11,4 @@
 
 Исключены результаты сборки, IDE-кеши, архивы, диагностика, локальные правила, WAL, VPN-профили и распространённые форматы ключей. Штатный `catalog.json` и исходные сценарии испытаний сохраняются. Тег `rc17` указывает на неизменённый проверенный снимок; документация и Git-сценарии находятся в следующем коммите.
 
-English: extract the complete repository including `.git`, create an empty private GitHub repository, run `Git_Publish.cmd` for the first push, and use `Git_CommitPush.cmd` for later updates. Both scripts require confirmation before pushing, use an explicit source allowlist for new files, and never force-push or delete local files. The archive import identity is historical metadata; configure your own Git identity for future commits.
+English: extract the complete repository including `.git`, run `Git_Publish.cmd` for the first push, and use `Git_CommitPush.cmd` for later updates. Both scripts require confirmation before pushing, use an explicit source allowlist for new files, and never force-push or delete local files. The archive import identity is historical metadata; configure your own Git identity for future commits.

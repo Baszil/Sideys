@@ -10,7 +10,8 @@ exit /b %errorlevel%
 :Elevated
 chcp 65001 >nul
 echo [BUILD] Elevated process started.
-echo Building Sideys 1.0 RC17 incremental build from "%CD%"
+powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "$ErrorActionPreference='Stop'; . .\scripts\Version.ps1; Write-Host ('Building Sideys '+(Get-SideysVersion).Version)"
+if errorlevel 1 goto Failed
 set "MSBUILD_EXE="
 set "VSWHERE=%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe"
 if exist "%VSWHERE%" (
