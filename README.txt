@@ -1,7 +1,10 @@
-﻿Sideys 1.0 RC17 / 1.0.0.17 — оптимизация запуска и обработки маршрутов по отчёту RC16.
+Sideys Windows RC17 (1.0.0.17)
 
-Распаковать в отдельный каталог. Запустить RC17_Complete.cmd, один UAC. VPN не отключать, обход вручную не переключать. Сборка, только новые целевые проверки, обычный замер OFF 45 с + прогрев 30 с + ON 120 с, очистка и отчёт TestReports\RC17-Complete-*.zip. Старые браузерные, WPR, WAL, crash-тесты и проверка жизненного цикла маршрутов не повторяются. При сбое сохраняется отчёт; совместимые этапы возобновляются по хешам.
+README.md - English documentation
+README.ru.md - Russian documentation
+Build.cmd - build
+Run.cmd - run
+Git_Publish.cmd - first GitHub publication / push existing commits
+Git_CommitPush.cmd - commit and push changes
 
-WAL RC15 не изменён (включая magic/version). Не удалять WAL вручную и не использовать версии до RC15, пока он существует. Настройки и каталог остаются в %LOCALAPPDATA%\RouteMyHide.
-
-Build.cmd — сборка VS2022/MSBuild/.NET Framework 4.8. Run.cmd — запуск программы. RC17_DEVELOPMENT.md — основание, изменения, тесты, ограничения. RC15_DEVELOPMENT.md — исторический документ. Windows-компиляция и CPU RC17 ещё не проверены. RC16_DEVELOPMENT.md — исторический документ.
+See docs/RC17-validation.md for verified RC17 results.
