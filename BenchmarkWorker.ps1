@@ -82,7 +82,7 @@ function Save-Phase([string]$phase,$value){
     $path=Join-Path $folder ('phase-'+$phase+'.json')
     $csv=Join-Path $folder ('phase-'+$phase+'.csv')
     $rows | Where-Object {$_.Phase -eq $phase} | Export-Csv -LiteralPath $csv -NoTypeInformation -Encoding UTF8
-    $checkpoint=[pscustomobject]@{Version='1.0.0.15';ExeHash=$exeHash;ProfileKey=$profileKey;TimeUtc=[DateTime]::UtcNow.ToString('o');CsvHash=(Get-FileHash -LiteralPath $csv -Algorithm SHA256).Hash;Result=$value}
+    $checkpoint=[pscustomobject]@{Version='1.0.0.16';ExeHash=$exeHash;ProfileKey=$profileKey;TimeUtc=[DateTime]::UtcNow.ToString('o');CsvHash=(Get-FileHash -LiteralPath $csv -Algorithm SHA256).Hash;Result=$value}
     $checkpoint | ConvertTo-Json -Depth 7 | Set-Content -LiteralPath ($path+'.tmp') -Encoding UTF8
     Move-Item -LiteralPath ($path+'.tmp') -Destination $path -Force
 }
@@ -92,7 +92,7 @@ function Restore-Phase([string]$phase){
     if(-not (Test-Path -LiteralPath $path) -or -not (Test-Path -LiteralPath $csv)){return $null}
     try{
         $saved=Get-Content -LiteralPath $path -Raw -Encoding UTF8 | ConvertFrom-Json
-        if($saved.Version -ne '1.0.0.15' -or $saved.ExeHash -ne $exeHash -or $saved.ProfileKey -ne $profileKey -or $saved.CsvHash -ne (Get-FileHash -LiteralPath $csv -Algorithm SHA256).Hash){throw 'checkpoint identity mismatch'}
+        if($saved.Version -ne '1.0.0.16' -or $saved.ExeHash -ne $exeHash -or $saved.ProfileKey -ne $profileKey -or $saved.CsvHash -ne (Get-FileHash -LiteralPath $csv -Algorithm SHA256).Hash){throw 'checkpoint identity mismatch'}
         $minimum=if($phase -eq 'OFF'){45}else{120}
         if($saved.Result.Phase -ne $phase -or $saved.Result.Seconds -lt $minimum -or $null -eq $saved.Result.OneCorePercent -or [double]$saved.Result.OneCorePercent -lt 0){throw 'checkpoint duration/state invalid'}
         if($phase -eq 'ON' -and ($saved.Result.MinOwned -le 0 -or $saved.Result.RefreshCycles -lt 5)){throw 'checkpoint active routes invalid'}
@@ -153,7 +153,7 @@ try {
     if(@(Get-Process -Name Sideys,RouteMyHide -ErrorAction SilentlyContinue).Count -ne 0){throw 'Previous RouteMyHide still running. No second instance will be launched.'}
     $exe=Join-Path $PSScriptRoot 'bin\Release\Sideys.exe'
     $version=[Diagnostics.FileVersionInfo]::GetVersionInfo($exe).FileVersion
-    if($version -ne '1.0.0.15'){throw ('Wrong EXE version: '+$version)}
+    if($version -ne '1.0.0.16'){throw ('Wrong EXE version: '+$version)}
     $exeHash=(Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash
     if($ExpectedBuildHash -and $exeHash -ne $ExpectedBuildHash){throw 'Benchmark executable hash differs from verified build.'}
     try{

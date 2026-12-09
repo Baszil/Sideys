@@ -16,6 +16,7 @@ namespace RouteMyHide.Windows
         private DateTime lastFull;
         private readonly Dictionary<string,HashSet<string>> pendingAudit=new Dictionary<string,HashSet<string>>(Comparer);
         private DateTime pendingDeadline;
+        internal int VerifiedBootstraps {get;private set;}
         internal int Corrections {get;private set;}
         internal int FullReads {get;private set;}
         internal int TargetedReads {get;private set;}
@@ -28,7 +29,7 @@ namespace RouteMyHide.Windows
         internal int AliasLinked {get;private set;}
         internal int AliasConservative {get;private set;}
         internal bool Ready {get{return index!=null;}}
-        internal string Statistics {get{return "index="+IndexReads+" full="+FullReads+" targeted="+TargetedReads+" names="+TargetedNames+" audits="+Audits+" auditTargeted="+AuditTargeted+" auditNames="+AuditTargetedNames+" quiet="+Quiet+" corrections="+Corrections+" pending="+pendingAudit.Count+" aliasLinked="+AliasLinked+" aliasConservative="+AliasConservative;}}
+        internal string Statistics {get{return "bootstrap="+VerifiedBootstraps+" index="+IndexReads+" full="+FullReads+" targeted="+TargetedReads+" names="+TargetedNames+" audits="+Audits+" auditTargeted="+AuditTargeted+" auditNames="+AuditTargetedNames+" quiet="+Quiet+" corrections="+Corrections+" pending="+pendingAudit.Count+" aliasLinked="+AliasLinked+" aliasConservative="+AliasConservative+" "+DnsApiCacheReader.PlanStatistics;}}
         internal void Reset(){index=null;rows=null;expiry=null;lastFull=DateTime.MinValue;pendingAudit.Clear();pendingDeadline=DateTime.MinValue;}
         private static Dictionary<string,List<DnsCacheRecord>> Group(IEnumerable<DnsCacheRecord> source)
         {return source.GroupBy(row=>row.Entry,Comparer).ToDictionary(group=>group.Key,group=>group.ToList(),Comparer);}
@@ -140,6 +141,17 @@ namespace RouteMyHide.Windows
                 }
                 log("DNS INCREMENTAL audit completed | "+Statistics);
             }
+            Publish(now,nextIndex,fresh);
+        }
+        // The WMI gate already performed a complete DNSAPI read. Reuse it only
+        // when the newest independent reference agrees exactly and every row has a plan.
+        internal bool TryInitializeVerified(DateTime started,Dictionary<string,DnsIndexEntry> verifiedIndex,List<DnsCacheRecord> candidate,List<DnsCacheRecord> reference)
+        {
+            if(Ready||verifiedIndex==null||candidate==null||reference==null||candidate.Count==0||!Keys(candidate).SetEquals(Keys(reference))||candidate.Any(row=>!verifiedIndex.ContainsKey(row.Entry)))return false;
+            Publish(started,verifiedIndex,candidate);VerifiedBootstraps++;FullReads++;return true;
+        }
+        private void Publish(DateTime now,Dictionary<string,DnsIndexEntry> nextIndex,List<DnsCacheRecord> fresh)
+        {
             var nextRows=Group(fresh);
             var nextExpiry=new Dictionary<string,DateTime>(Comparer);
             foreach(var name in nextIndex.Keys)

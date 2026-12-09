@@ -67,6 +67,8 @@ namespace RouteMyHide.Windows
         private readonly Discovery discovery=new Discovery();
         private readonly HashSet<string> reportedHosts=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         private DateTime nextSummary=DateTime.MinValue;
+        private double cumulativeDnsCpu,cumulativeRouteCpu,cumulativeTopologyCpu,cumulativeAdapterCpu,cumulativeCycleCpu;
+        private int measuredCycles;
         private string lastAdapterSignature, lastDefaultSignature;
         internal string EffectiveAdapter {get;private set;}
         internal string EffectiveAdapterId {get;private set;}
@@ -104,6 +106,9 @@ namespace RouteMyHide.Windows
             }
             var result=Refresh(catalog,adapter,allowShared,seedInterval,allowQuiet,useEvents);
             LastCycleCpuMilliseconds=ThreadCpuClock.ElapsedMilliseconds(startCpu);
+            measuredCycles++;cumulativeDnsCpu+=Math.Max(0,LastDiscoveryCpuMilliseconds);cumulativeRouteCpu+=Math.Max(0,LastRouteCpuMilliseconds);
+            cumulativeTopologyCpu+=Math.Max(0,LastTopologyCpuMilliseconds);cumulativeAdapterCpu+=Math.Max(0,LastAdapterCpuMilliseconds);cumulativeCycleCpu+=Math.Max(0,LastCycleCpuMilliseconds);
+            if(measuredCycles==1||measuredCycles%10==0)log("CPU PHASE TOTALS | cycles="+measuredCycles+" DNS="+cumulativeDnsCpu.ToString("F2",System.Globalization.CultureInfo.InvariantCulture)+" route="+cumulativeRouteCpu.ToString("F2",System.Globalization.CultureInfo.InvariantCulture)+" topology="+cumulativeTopologyCpu.ToString("F2",System.Globalization.CultureInfo.InvariantCulture)+" adapter="+cumulativeAdapterCpu.ToString("F2",System.Globalization.CultureInfo.InvariantCulture)+" cycle="+cumulativeCycleCpu.ToString("F2",System.Globalization.CultureInfo.InvariantCulture)+" ms");
             return result;
         }
         internal bool DnsEventPending {get{return discovery.EventPending;}}

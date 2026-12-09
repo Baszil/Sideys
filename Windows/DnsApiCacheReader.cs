@@ -15,15 +15,16 @@ namespace RouteMyHide.Windows
         internal string Signature;
         internal bool Alias;
         internal bool Dname;
-        internal List<DnsQueryKey> Queries;
+        internal IReadOnlyList<DnsQueryKey> Queries;
         // Null means the chain is not proven. It must remain conservatively invalidated.
         internal HashSet<string> Dependencies;
         internal bool ChainObserved;
     }
     internal sealed class DnsQueryKey
     {
-        internal string Name;
-        internal ushort Type;
+        internal readonly string Name;
+        internal readonly ushort Type;
+        internal DnsQueryKey(string name,ushort type){Name=name;Type=type;}
     }
     internal static class DnsApiCacheReader
     {
@@ -44,6 +45,8 @@ namespace RouteMyHide.Windows
         private const uint CacheOnlyFlags=0x10 | 0x40 | 0x1000 | 0x8000;
         private static readonly string[] ModeNames={"RC9 original", "index+ADDRS / no FQDN flag", "index+ADDRS / FQDN flag", "all host names / A+AAAA+ADDRS", "all host names / A+AAAA / documented flags", "all host names / A+AAAA+ADDRS / no hosts exclusion", "all host names / A+AAAA / no hosts exclusion"};
         private static int selectedMode=-1;
+        private static int planHits,planMisses;
+        internal static string PlanStatistics {get{return "planHits="+System.Threading.Volatile.Read(ref planHits)+" planMisses="+System.Threading.Volatile.Read(ref planMisses);}}
         internal static string SelectedMode { get { return selectedMode<0?"unverified":ModeNames[selectedMode]; } }
         private static uint FlagsFor(int mode)
         {
@@ -74,7 +77,90 @@ namespace RouteMyHide.Windows
                 return;
             }
             if(type!=1&&type!=28&&type!=248)return;
-            if(keys.Add(name+"|"+type))queries.Add(new DnsQueryKey{Name=name,Type=type});
+            if(keys.Add(name+"|"+type))queries.Add(new DnsQueryKey(name,type));
+        }
+        private static void AddNodeQueries(int mode,string name,ushort first,ushort second,ushort third,List<DnsQueryKey> queries,HashSet<string> keys)
+        {
+            AddNodeType(mode,name,first,queries,keys);AddNodeType(mode,name,second,queries,keys);AddNodeType(mode,name,third,queries,keys);
+            if(mode>=3&&HostCandidate(name))
+            {
+                AddQuery(queries,keys,name,1);AddQuery(queries,keys,name,28);
+                if(mode!=4&&mode!=6)AddQuery(queries,keys,name,248);
+            }
+        }
+        private static void AddNodeType(int mode,string name,ushort type,List<DnsQueryKey> queries,HashSet<string> keys)
+        {
+            if(type==248){if(mode==0)return;AddQuery(queries,keys,name,1);AddQuery(queries,keys,name,28);if(mode==4||mode==6)return;}
+            AddQuery(queries,keys,name,type);
+        }
+        // Pure query-plan cache. Never caches DNS answers, TTL, alias dependencies or
+        // presence of a name. Each index scan still enumerates every native node.
+        internal struct IndexNode
+        {
+            internal string Name;internal ushort First,Second,Third;
+            internal bool Same(IndexNode other){return String.Equals(Name,other.Name,StringComparison.Ordinal)&&First==other.First&&Second==other.Second&&Third==other.Third;}
+        }
+        private sealed class Plan
+        {
+            internal int Mode;internal List<IndexNode> Nodes;internal string Signature;internal bool Alias,Dname;internal IReadOnlyList<DnsQueryKey> Queries;
+            internal bool Matches(int mode,List<IndexNode> nodes)
+            {
+                if(Mode!=mode||Nodes.Count!=nodes.Count)return false;
+                for(int i=0;i<nodes.Count;i++)if(!Nodes[i].Same(nodes[i]))return false;
+                return true;
+            }
+        }
+        internal static Dictionary<string,DnsIndexEntry> ReferenceIndexPlans(int mode,IEnumerable<IndexNode> nodes)
+        {
+            var queries=new List<DnsQueryKey>();var keys=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var kinds=new Dictionary<string,HashSet<ushort>>(StringComparer.OrdinalIgnoreCase);
+            foreach(var node in nodes)
+            {
+                string name=node.Name.TrimEnd('.');HashSet<ushort> types;
+                if(!kinds.TryGetValue(name,out types))kinds.Add(name,types=new HashSet<ushort>());
+                types.Add(node.First);types.Add(node.Second);types.Add(node.Third);
+                AddNodeQueries(mode,node.Name,node.First,node.Second,node.Third,queries,keys);
+            }
+            var result=new Dictionary<string,DnsIndexEntry>(StringComparer.OrdinalIgnoreCase);
+            foreach(var group in queries.GroupBy(query=>query.Name.TrimEnd('.'),StringComparer.OrdinalIgnoreCase))
+            {
+                var types=kinds[group.Key];
+                result.Add(group.Key,new DnsIndexEntry{Signature=String.Join(",",types.OrderBy(type=>type))+"|"+String.Join(",",group.Select(query=>query.Type).Distinct().OrderBy(type=>type)),Alias=types.Contains(5)||types.Contains(39),Dname=types.Contains(39),Queries=group.ToList().AsReadOnly()});
+            }
+            return result;
+        }
+        private static Dictionary<string,Plan> previousPlans=new Dictionary<string,Plan>(StringComparer.OrdinalIgnoreCase);
+        internal static Dictionary<string,DnsIndexEntry> BuildIndexPlans(int mode,IEnumerable<IndexNode> nodes,out int reused)
+        {
+            var grouped=new Dictionary<string,List<IndexNode>>(StringComparer.OrdinalIgnoreCase);
+            foreach(var node in nodes)
+            {
+                string normalized=node.Name.TrimEnd('.');List<IndexNode> list;
+                if(!grouped.TryGetValue(normalized,out list))grouped.Add(normalized,list=new List<IndexNode>());
+                list.Add(node);
+            }
+            var previous=System.Threading.Volatile.Read(ref previousPlans);
+            var next=new Dictionary<string,Plan>(grouped.Count,StringComparer.OrdinalIgnoreCase);
+            var result=new Dictionary<string,DnsIndexEntry>(grouped.Count,StringComparer.OrdinalIgnoreCase);reused=0;
+            foreach(var pair in grouped)
+            {
+                Plan plan;
+                if(previous.TryGetValue(pair.Key,out plan)&&plan.Matches(mode,pair.Value)){if(plan.Queries.Count!=0)reused++;}
+                else
+                {
+                    var kinds=new HashSet<ushort>();var queries=new List<DnsQueryKey>();var keys=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                    foreach(var node in pair.Value)
+                    {
+                        kinds.Add(node.First);kinds.Add(node.Second);kinds.Add(node.Third);
+                        AddNodeQueries(mode,node.Name,node.First,node.Second,node.Third,queries,keys);
+                    }
+                    plan=new Plan{Mode=mode,Nodes=pair.Value,Signature=String.Join(",",kinds.OrderBy(kind=>kind))+"|"+String.Join(",",queries.Select(query=>query.Type).Distinct().OrderBy(kind=>kind)),Alias=kinds.Contains(5)||kinds.Contains(39),Dname=kinds.Contains(39),Queries=queries.AsReadOnly()};
+                }
+                next.Add(pair.Key,plan);
+                if(plan.Queries.Count!=0)result.Add(pair.Key,new DnsIndexEntry{Signature=plan.Signature,Alias=plan.Alias,Dname=plan.Dname,Queries=plan.Queries});
+            }
+            System.Threading.Volatile.Write(ref previousPlans,next);
+            return result;
         }
         internal static bool LayoutValid()
         {
@@ -98,7 +184,12 @@ namespace RouteMyHide.Windows
         }
         internal static bool SelectMode(Action<string> log,out List<DnsCacheRecord> verifiedReference,bool detailed)
         {
-            verifiedReference=null;selectedMode=-1;
+            Dictionary<string,DnsIndexEntry> unusedIndex;List<DnsCacheRecord> unusedRows;
+            return SelectMode(log,out verifiedReference,detailed,false,out unusedIndex,out unusedRows);
+        }
+        internal static bool SelectMode(Action<string> log,out List<DnsCacheRecord> verifiedReference,bool detailed,bool capture,out Dictionary<string,DnsIndexEntry> verifiedIndex,out List<DnsCacheRecord> verifiedRows)
+        {
+            verifiedReference=null;verifiedIndex=null;verifiedRows=null;selectedMode=-1;
             var culture=System.Globalization.CultureInfo.InvariantCulture;
             // Mode 5 matched all 142 reference rows on the target PC. Try its
             // A/AAAA-only variant first (ADDRS returned 9701 repeatedly).
@@ -116,14 +207,15 @@ namespace RouteMyHide.Windows
                         watch.Restart();ReadMode(mode,diagnostics,referenceNames);diagnosticMs=watch.Elapsed.TotalMilliseconds;
                     }
                     // Time a normal snapshot without diagnostic collection.
-                    watch.Restart();var candidate=ReadMode(mode,null);double directMs=watch.Elapsed.TotalMilliseconds;
+                    var plans=capture?new Dictionary<string,DnsIndexEntry>(StringComparer.OrdinalIgnoreCase):null;
+                    watch.Restart();var candidate=ReadMode(mode,null,null,false,null,plans);double directMs=watch.Elapsed.TotalMilliseconds;
                     watch.Restart();var after=DnsCacheReader.ReadNative();double afterMs=watch.Elapsed.TotalMilliseconds;
                     string detail;
                     bool parity=DnsCacheReader.Equivalent(before,candidate,after,out detail)&&before.Count>0&&candidate.Count>0&&after.Count>0;
                     bool faster=directMs<(beforeMs+afterMs)/2;
                     log("    MODE "+mode+" "+ModeNames[mode]+" flags=0x"+FlagsFor(mode).ToString("X")+" parity="+parity+" faster="+faster+" direct_ms="+directMs.ToString("F3",culture)+" WMI_ms="+((beforeMs+afterMs)/2).ToString("F3",culture)+" diagnostic_ms="+diagnosticMs.ToString("F3",culture)+" | "+detail);
                     foreach(string line in diagnostics)log("      "+line);
-                    if(parity){selectedMode=mode;verifiedReference=after;log("    SELECTED DNSAPI mode="+mode+" "+SelectedMode+"; parity verified, wall time informational only");return true;}
+                    if(parity){selectedMode=mode;verifiedReference=after;verifiedIndex=plans;verifiedRows=capture?candidate:null;log("    SELECTED DNSAPI mode="+mode+" "+SelectedMode+"; parity verified, wall time informational only");return true;}
                     var actual=new HashSet<string>(candidate.Select(record=>record.Key),StringComparer.OrdinalIgnoreCase);
                     var stable=new HashSet<string>(before.Select(record=>record.Key),StringComparer.OrdinalIgnoreCase);
                     stable.IntersectWith(after.Select(record=>record.Key));
@@ -205,7 +297,8 @@ namespace RouteMyHide.Windows
             var keys=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var visited=new HashSet<IntPtr>();
             var deadline=Stopwatch.StartNew();
-            var rawTypes=capturedIndex==null?null:new Dictionary<string,HashSet<ushort>>(StringComparer.OrdinalIgnoreCase);
+            var planNodes=indexOnly&&capturedIndex!=null&&diagnostics==null?new List<IndexNode>():null;
+            var rawTypes=capturedIndex==null||planNodes!=null?null:new Dictionary<string,HashSet<ushort>>(StringComparer.OrdinalIgnoreCase);
             var indexNames=diagnostics==null?null:new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var typeCounts=diagnostics==null?null:new Dictionary<ushort,int>();
             var statusCounts=diagnostics==null?null:new Dictionary<int,int>();
@@ -231,6 +324,7 @@ namespace RouteMyHide.Windows
                     var entry=(CacheEntry)Marshal.PtrToStructure(node,typeof(CacheEntry));
                     string name=Marshal.PtrToStringUni(entry.Name);
                     if(String.IsNullOrWhiteSpace(name)||name.Length>1024)throw new InvalidOperationException("Invalid DNS cache index name.");
+                    if(planNodes!=null){planNodes.Add(new IndexNode{Name=name,First=entry.Type1,Second=entry.Type2,Third=entry.Type3});node=entry.Next;continue;}
                     if(indexNames!=null)indexNames.Add(name.TrimEnd('.'));
                     if(rawTypes!=null)
                     {
@@ -239,22 +333,8 @@ namespace RouteMyHide.Windows
                         if(!rawTypes.TryGetValue(normalized,out kinds))rawTypes.Add(normalized,kinds=new HashSet<ushort>());
                         kinds.Add(entry.Type1);kinds.Add(entry.Type2);kinds.Add(entry.Type3);
                     }
-                    foreach(ushort type in new[]{entry.Type1,entry.Type2,entry.Type3})
-                    {
-                        if(diagnostics!=null){int count;typeCounts.TryGetValue(type,out count);typeCounts[type]=count+1;}
-                        if(type==248)
-                        {
-                            if(mode==0)continue;
-                            AddQuery(queries,keys,name,1);AddQuery(queries,keys,name,28);
-                            if(mode==4||mode==6)continue;
-                        }
-                        AddQuery(queries,keys,name,type);
-                    }
-                    if(mode>=3&&HostCandidate(name))
-                    {
-                        AddQuery(queries,keys,name,1);AddQuery(queries,keys,name,28);
-                        if(mode!=4&&mode!=6)AddQuery(queries,keys,name,248);
-                    }
+                    if(diagnostics!=null)foreach(ushort type in new[]{entry.Type1,entry.Type2,entry.Type3}){int count;typeCounts.TryGetValue(type,out count);typeCounts[type]=count+1;}
+                    AddNodeQueries(mode,name,entry.Type1,entry.Type2,entry.Type3,queries,keys);
                     node=entry.Next;
                 }
                 // The native API may truncate large caches at its platform limit.
@@ -284,13 +364,20 @@ namespace RouteMyHide.Windows
             }
             if(!complete)throw new InvalidOperationException("Incomplete DNS cache index.");
             var result=new List<DnsCacheRecord>();
+            if(planNodes!=null)
+            {
+                int reused;var plans=BuildIndexPlans(mode,planNodes,out reused);
+                capturedIndex.Clear();foreach(var pair in plans)capturedIndex.Add(pair.Key,pair.Value);
+                System.Threading.Interlocked.Add(ref planHits,reused);System.Threading.Interlocked.Add(ref planMisses,plans.Count-reused);
+                return result;
+            }
             if(capturedIndex!=null)
             {
                 capturedIndex.Clear();
                 foreach(var group in queries.GroupBy(query=>query.Name.TrimEnd('.'),StringComparer.OrdinalIgnoreCase))
                 {
                     var kinds=rawTypes[group.Key];
-                    capturedIndex.Add(group.Key,new DnsIndexEntry{Signature=String.Join(",",kinds.OrderBy(kind=>kind))+"|"+String.Join(",",group.Select(query=>query.Type).Distinct().OrderBy(kind=>kind)),Alias=kinds.Contains(5)||kinds.Contains(39),Dname=kinds.Contains(39),Queries=group.ToList()});
+                    capturedIndex.Add(group.Key,new DnsIndexEntry{Signature=String.Join(",",kinds.OrderBy(kind=>kind))+"|"+String.Join(",",group.Select(query=>query.Type).Distinct().OrderBy(kind=>kind)),Alias=kinds.Contains(5)||kinds.Contains(39),Dname=kinds.Contains(39),Queries=group.ToList().AsReadOnly()});
                 }
             }
             if(indexOnly)return result;

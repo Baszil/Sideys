@@ -10,7 +10,7 @@ exit /b %errorlevel%
 :Elevated
 chcp 65001 >nul
 echo [BUILD] Elevated process started.
-echo Building Sideys 1.0 RC15 incremental build from "%CD%"
+echo Building Sideys 1.0 RC16 incremental build from "%CD%"
 set "MSBUILD_EXE="
 set "VSWHERE=%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe"
 if exist "%VSWHERE%" (

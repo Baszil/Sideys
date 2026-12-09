@@ -41,9 +41,15 @@ namespace RouteMyHide.Windows
             // Reuse the RC10 WMI parity gate and five-minute audit. A fresh audit invalidates the incremental state.
             if(!directVerified||DateTime.UtcNow>=directAudit)
             {
-                var reference=Read(log);
                 incremental.Reset();
+                var reference=Read(log,true);
                 if(!directVerified)return reference;
+                if(incremental.Ready)
+                {
+                    if(!observer.AddressNamesReady)throw new InvalidOperationException("ETW 3020 lost during verification");
+                    // Preserve queued events: the next incremental update drains them.
+                    return reference;
+                }
             }
             var result=incremental.Update(now,observer.DrainNames(),DnsApiCacheReader.ReadIndex,DnsApiCacheReader.ReadNames,DnsApiCacheReader.ReadIndexed,log);
             if(!observer.AddressNamesReady)throw new InvalidOperationException("ETW 3020 lost during update");
@@ -96,7 +102,7 @@ namespace RouteMyHide.Windows
         // Only adopt a nonempty, equivalent snapshot. Wall time is diagnostic;
         // the complete CPU benchmark measures actual process and system costs.
         // Revalidate occasionally to catch ABI/coverage differences as the cache changes.
-        internal List<DnsCacheRecord> Read(Action<string> log)
+        internal List<DnsCacheRecord> Read(Action<string> log,bool bootstrap=false)
         {
             if(!directRejected)
             {
@@ -113,15 +119,19 @@ namespace RouteMyHide.Windows
                         // Mode selection already brackets a full DNSAPI snapshot with two
                         // independent WMI reads. Repeating the same gate here was redundant.
                         // Preflight still collects detailed diagnostics and five comparisons.
-                        List<DnsCacheRecord> reference;
-                        if(!DnsApiCacheReader.SelectMode(log,out reference,false))throw new InvalidOperationException("No complete DNSAPI mode; WMI remains active.");
+                        List<DnsCacheRecord> reference,candidateRows;Dictionary<string,DnsIndexEntry> candidateIndex;
+                        var started=DateTime.UtcNow;
+                        if(!DnsApiCacheReader.SelectMode(log,out reference,false,bootstrap,out candidateIndex,out candidateRows))throw new InvalidOperationException("No complete DNSAPI mode; WMI remains active.");
+                        if(bootstrap)log("DNS verified bootstrap "+(incremental.TryInitializeVerified(started,candidateIndex,candidateRows,reference)?"reused":"full repeat required"));
                         directVerified=true;directAudit=DateTime.UtcNow.AddMinutes(5);
                         log("DNS READER dnsapi direct verified; mode="+DnsApiCacheReader.SelectedMode+"; WMI audit in 5 minutes (selection parity reused)");
                         return reference;
                     }
+                    var startedAudit=DateTime.UtcNow;
                     var watch=Stopwatch.StartNew();
                     var before=ReadNative(); double beforeMs=watch.Elapsed.TotalMilliseconds;
-                    watch.Restart(); var candidate=DnsApiCacheReader.Read(); double candidateMs=watch.Elapsed.TotalMilliseconds;
+                    var auditIndex=bootstrap?new Dictionary<string,DnsIndexEntry>(StringComparer.OrdinalIgnoreCase):null;
+                    watch.Restart(); var candidate=bootstrap?DnsApiCacheReader.ReadIndexed(auditIndex):DnsApiCacheReader.Read(); double candidateMs=watch.Elapsed.TotalMilliseconds;
                     watch.Restart(); var after=ReadNative(); double afterMs=watch.Elapsed.TotalMilliseconds;
                     string detail;
                     bool equivalent=Equivalent(before,candidate,after,out detail)&&before.Count>0&&after.Count>0&&candidate.Count>0;
@@ -131,6 +141,7 @@ namespace RouteMyHide.Windows
                     {
                         directVerified=true; directAudit=DateTime.UtcNow.AddMinutes(5);
                         log("DNS READER dnsapi direct verified; mode="+DnsApiCacheReader.SelectedMode+"; WMI audit in 5 minutes");
+                        if(bootstrap)log("DNS verified bootstrap "+(incremental.TryInitializeVerified(startedAudit,auditIndex,candidate,after)?"reused":"full repeat required"));
                         // Return the newest reference snapshot at the verification boundary.
                         return after;
                     }

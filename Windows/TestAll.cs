@@ -293,12 +293,63 @@ namespace RouteMyHide.Windows
             snapshot.Reset();update(60);before=snapshot.FullReads;data.RemoveAt(data.Count-1);failConfirmation=true;
             Need(update(72).Count==2&&snapshot.FullReads==before+2,"Incomplete targeted read did not fall back to full repeat.");
         }
-        internal static int RunRc15Targeted(string reportFolder,string callerSid)
+        private static void TestRc16Bootstrap()
+        {
+            var now=new DateTime(2026,1,1,0,0,0,DateTimeKind.Utc);
+            var snapshot=new IncrementalDnsSnapshot();
+            var index=new Dictionary<string,DnsIndexEntry>(StringComparer.OrdinalIgnoreCase){{"alias.example",new DnsIndexEntry{Signature="5",Alias=true,Dependencies=new HashSet<string>(new[]{"alias.example","target.example"},StringComparer.OrdinalIgnoreCase)}},{"target.example",new DnsIndexEntry{Signature="1"}}};
+            var first=new DnsCacheRecord{Entry="alias.example",Name="target.example",Address=IPAddress.Parse("8.8.8.8"),TtlSeconds=1};
+            var other=new DnsCacheRecord{Entry="target.example",Name="target.example",Address=IPAddress.Parse("2001:4860:4860::8888"),TtlSeconds=60};
+            var rows=new List<DnsCacheRecord>{first,other};
+            Need(!snapshot.TryInitializeVerified(now,index,rows,new List<DnsCacheRecord>{first})&&!snapshot.Ready,"Nonexact WMI bootstrap accepted");
+            var incomplete=new Dictionary<string,DnsIndexEntry>(StringComparer.OrdinalIgnoreCase){{"alias.example",index["alias.example"]}};
+            Need(!snapshot.TryInitializeVerified(now,incomplete,rows,rows)&&!snapshot.Ready,"Missing index plan accepted");
+            Need(!snapshot.TryInitializeVerified(now,index,new List<DnsCacheRecord>(),new List<DnsCacheRecord>()),"Empty bootstrap accepted");
+            Need(snapshot.TryInitializeVerified(now,index,rows,rows)&&snapshot.Ready&&snapshot.VerifiedBootstraps==1&&snapshot.FullReads==1,"Exact verified bootstrap failed");
+            int full=0;HashSet<string> queried=null;
+            Func<Dictionary<string,DnsIndexEntry>> readIndex=()=>index.ToDictionary(pair=>pair.Key,pair=>new DnsIndexEntry{Signature=pair.Value.Signature,Alias=pair.Value.Alias},StringComparer.OrdinalIgnoreCase);
+            Func<Dictionary<string,DnsIndexEntry>,HashSet<string>,List<DnsCacheRecord>> readNames=(current,names)=>{queried=names;return rows.Where(row=>names.Contains(row.Entry)).ToList();};
+            Func<Dictionary<string,DnsIndexEntry>,List<DnsCacheRecord>> readFull=destination=>{full++;foreach(var pair in readIndex())destination.Add(pair.Key,pair.Value);return rows.ToList();};
+            var events=new HashSet<string>(StringComparer.OrdinalIgnoreCase){"target.example"};
+            Need(snapshot.Update(now.AddSeconds(1),events,readIndex,readNames,readFull,ignored=>{}).Count==2&&full==0&&queried.SetEquals(index.Keys),"ETW event, TTL or CNAME lost after bootstrap");
+            snapshot.Update(now.AddSeconds(12),new HashSet<string>(StringComparer.OrdinalIgnoreCase),readIndex,readNames,readFull,ignored=>{});
+            Need(full==1&&snapshot.Audits==1,"Bootstrap postponed independent full audit");
+            snapshot.Reset();Need(!snapshot.Ready,"Bootstrap state survived reset");
+        }
+        private static void TestRc16Plans()
+        {
+            var nodes=new List<DnsApiCacheReader.IndexNode>{
+                new DnsApiCacheReader.IndexNode{Name="a.example",First=1,Second=28,Third=0},
+                new DnsApiCacheReader.IndexNode{Name="a.example.",First=5,Second=0,Third=0},
+                new DnsApiCacheReader.IndexNode{Name="A.EXAMPLE",First=248,Second=65000,Third=0},
+                new DnsApiCacheReader.IndexNode{Name="alias.example",First=39,Second=5,Third=0},
+                new DnsApiCacheReader.IndexNode{Name="negative.example",First=0,Second=0,Third=0},
+                new DnsApiCacheReader.IndexNode{Name="_service.example",First=16,Second=33,Third=0},
+                new DnsApiCacheReader.IndexNode{Name="ipv6.example",First=28,Second=0,Third=0}};
+            Action<int,List<DnsApiCacheReader.IndexNode>,bool> verify=(mode,input,expectReuse)=>{
+                int hits;var actual=DnsApiCacheReader.BuildIndexPlans(mode,input,out hits);var expected=DnsApiCacheReader.ReferenceIndexPlans(mode,input);
+                Need(actual.Count==expected.Count,"Index plan name count differs");
+                foreach(var pair in expected)
+                {
+                    DnsIndexEntry entry;Need(actual.TryGetValue(pair.Key,out entry),"Missing plan "+pair.Key);
+                    Need(entry.Signature==pair.Value.Signature&&entry.Alias==pair.Value.Alias&&entry.Dname==pair.Value.Dname,"Plan metadata differs: "+pair.Key);
+                    Need(entry.Queries.Select(query=>query.Name+"|"+query.Type).SequenceEqual(pair.Value.Queries.Select(query=>query.Name+"|"+query.Type)),"Query list differs: "+pair.Key);
+                    Need(entry.Dependencies==null&&!entry.ChainObserved,"Stale alias metadata reused");
+                    entry.ChainObserved=true;entry.Dependencies=new HashSet<string>{"stale.example"};
+                }
+                if(expectReuse)Need(hits==actual.Count&&hits>0,"Unchanged plans not reused");
+            };
+            for(int mode=0;mode<7;mode++){verify(mode,nodes,false);verify(mode,nodes,true);}
+            var changed=nodes.ToList();changed.RemoveAt(0);changed.RemoveAt(changed.Count-1);changed.Add(new DnsApiCacheReader.IndexNode{Name="new.example",First=28,Second=39,Third=0});
+            verify(6,changed,false);verify(6,changed,true);
+            changed.Reverse();verify(6,changed,false);verify(6,new List<DnsApiCacheReader.IndexNode>(),false);
+        }
+        internal static int RunRc16Targeted(string reportFolder,string callerSid)
         {
             Directory.CreateDirectory(reportFolder);
             using(var report=new Report(Path.Combine(reportFolder,"engine.txt")))
             {
-                report.Write("Sideys RC15 | focused changed-component regression; no browser suite, no WPR.");
+                report.Write("Sideys RC16 | new DNS bootstrap/plan regression only; RC15 WAL and crash evidence retained, not repeated.");
                 bool canRecover=false;
                 try
                 {
@@ -311,31 +362,12 @@ namespace RouteMyHide.Windows
                     canRecover=true;
                     new RouteEngine(DataFolder,report.Write).Stop();Need(EmptyLedger(),"Initial recovery failed.");
                     report.Write("[OK] Initial journal recovery and empty ledger");
-                    report.Step("WAL: migration, append, torn tail, corruption, write failure, batch deletion, repeated cleanup",()=>TestJournalModel(reportFolder));
+                    report.Step("RC16 exact WMI bootstrap, divergent/empty rejection, TTL, CNAME, ETW and audit",TestRc16Bootstrap);
+                    report.Step("RC16 index plan parity all 7 modes, duplicates, trailing dot, alias, negatives, changed/removed names, no stale metadata",TestRc16Plans);
                     report.Step("Incremental DNS model: shared IP, CNAME, IPv6, negative and audit",TestIncrementalModel);
-                    report.Step("Runtime log rotation and retention",()=>TestRuntimeLog(reportFolder));
-                    report.Step("RC15 audit: unrelated index delta, transient address, stable new IPv6, incomplete confirmation",TestRc15Audit);
-                    report.Step("Adapter cache: reuse after invalidation, forced topology refresh and expiry",delegate{
-                        long tick=0;int reads=0;bool hit;
-                        var cache=new AdapterSnapshotCache(()=>new List<AdapterChoice>{new AdapterChoice{Id="test-"+(++reads)}},()=>tick,15);
-                        cache.Get(false,out hit);Need(!hit&&reads==1,"Initial read");cache.Invalidate();
-                        cache.Get(false,out hit);Need(!hit&&reads==2,"Invalidation not read");cache.Get(false,out hit);Need(hit&&reads==2,"Notification reread duplicated");
-                        cache.Get(true,out hit);Need(!hit&&reads==3,"Topology force ignored");tick=15;cache.Get(false,out hit);Need(!hit&&reads==4,"Expiry ignored");});
-                    if(report.Failures==0)
-                    {
-                        var settings=JsonFile.Load<WindowsSettings>(Path.Combine(DataFolder,"windows-settings.json"));
-                        var adapter=NetworkRecovery.Select(AdapterChoice.Find(),settings.AdapterId,settings.FallbackAdapterId);
-                        Need(adapter!=null,"Approved physical adapter unavailable.");
-                        var progress=new InlineProgress(report.Write);
-                        report.Write("=== Reserved-route lifecycle; no traffic sent ===");
-                        RouteIntegration.Run(DataFolder,adapter.Id,report.Write,progress,CancellationToken.None);
-                        Need(EmptyLedger(),"Integration journal still contains routes.");
-                        report.Write("=== Actual termination and recovery ===");
-                        CrashRecovery(reportFolder,adapter,report);
-                        Need(EmptyLedger(),"Crash test journal still contains routes.");
-                    }
+                    report.Step("RC15 audit regression retained for changed DNS bootstrap path",TestRc15Audit);
                 }
-                catch(Exception error){report.Write("[ОШИБКА] RC15 targeted: "+error.GetBaseException().Message);}
+                catch(Exception error){report.Write("[ОШИБКА] RC16 targeted: "+error.GetBaseException().Message);}
                 finally
                 {
                     if(canRecover)report.Step("Final cleanup: owned routes removed",delegate{new RouteEngine(DataFolder,report.Write).Stop();Need(EmptyLedger()&&!File.Exists(Ledger+".wal"),"Journal not finalized.");});
@@ -349,7 +381,7 @@ namespace RouteMyHide.Windows
             Directory.CreateDirectory(reportFolder);
             using(var report=new Report(Path.Combine(reportFolder,"dns-preflight.txt")))
             {
-                report.Write("Sideys RC15 | read-only DNS reader preflight; no routes or DNS settings changed");
+                report.Write("Sideys RC16 | read-only DNS reader preflight; no routes or DNS settings changed");
                 report.Step("Caller identity and ABI",delegate {
                     using(var identity=WindowsIdentity.GetCurrent()) Need(identity.User.Value==callerSid,"Elevation used a different Windows account.");
                     Need(EmptyLedger(),"Existing route journal is not empty. Recover in the application first.");
@@ -405,7 +437,7 @@ namespace RouteMyHide.Windows
             Directory.CreateDirectory(reportFolder);
             using(var report=new Report(Path.Combine(reportFolder,"ui-recheck.txt")))
             {
-                report.Write("Sideys RC15 | isolated UI recheck only");
+                report.Write("Sideys RC16 | isolated UI recheck only");
                 report.Step("Caller identity and empty route journal",delegate {
                     using(var identity=WindowsIdentity.GetCurrent()) Need(identity.User.Value==callerSid,"Elevation used a different Windows account.");
                     Need(EmptyLedger(),"Existing route journal is not empty. Recover in the application first.");
@@ -426,7 +458,7 @@ namespace RouteMyHide.Windows
             Directory.CreateDirectory(reportFolder);
             using(var report=new Report(Path.Combine(reportFolder,"engine.txt")))
             {
-                report.Write("Sideys 1.0 RC15 | TestAll | "+DateTime.Now.ToString("s"));
+                report.Write("Sideys 1.0 RC16 | TestAll | "+DateTime.Now.ToString("s"));
                 var progress=new InlineProgress(report.Write);
                 RouteEngine active=null;
                 bool ownsTestLedger=false;

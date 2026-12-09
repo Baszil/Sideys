@@ -59,7 +59,7 @@ namespace RouteMyHideApp
         private void UpdateDailyStatus()
         {
             if(trayToggle!=null) trayToggle.Text=enabled?"Выключить обход":"Включить обход";
-            if(tray!=null) { string label="Sideys 1.0 RC15 — "+(enabled?"обход включён":"обход выключен"); if(tray.Text!=label)tray.Text=label; }
+            if(tray!=null) { string label="Sideys 1.0 RC16 — "+(enabled?"обход включён":"обход выключен"); if(tray.Text!=label)tray.Text=label; }
         }
         private async void DiagnosticClick(object sender,RoutedEventArgs arguments)
         {

@@ -175,7 +175,7 @@ function Invoke-BrowserPhases([scriptblock]$EngineAlive,[bool]$skipElevated) {
             if (-not $BrowserWorker) { Show-NewLines $enginePath }
             if ((-not (& $EngineAlive)) -or (Test-Path -LiteralPath $phaseDone) -or -not (Test-Path -LiteralPath $phaseReady)) { throw "Route engine did not reach browser phase: $phase" }
             Write-Report $browserPath ('[3/4] Browser smoke tests: ' + $phase + ' (VPN unchanged).')
-            if ($skipElevated) { Write-Report $browserPath '[ПРОПУСК] Browser not launched elevated. Optional full TestAll.ps1 requires an ordinary user for browser phases; RC15_Complete does not run them.'; $script:warnings = $true }
+            if ($skipElevated) { Write-Report $browserPath '[ПРОПУСК] Browser not launched elevated. Optional full TestAll.ps1 requires an ordinary user for browser phases; RC16_Complete does not run them.'; $script:warnings = $true }
             elseif (-not $chrome) { Write-Report $browserPath '[ПРОПУСК] Chrome not found; no software installed or downloaded.'; $script:warnings = $true }
             else {
                 [void][IO.Directory]::CreateDirectory($profile)
@@ -243,7 +243,7 @@ function Wait-ExternalBrowserExit([int]$seconds) {
     return [int][IO.File]::ReadAllText($browserExit)
 }
 try {
-    Write-Report $orchestratorPath ('Sideys 1.0 RC15 | TestAll | ' + (Get-Date -Format 's'))
+    Write-Report $orchestratorPath ('Sideys 1.0 RC16 | TestAll | ' + (Get-Date -Format 's'))
     Write-Report $orchestratorPath 'Build closes previous RouteMyHide normally. VPN remains on. At finish bypass is OFF.'
     Write-Report $orchestratorPath 'Active route test includes your enabled groups temporarily. Normal browser profiles are untouched.'
     Write-Report $orchestratorPath 'Two browser passes: normal Windows routing (bypass OFF), then bypass ON. Baseline may already use physical routes. DNS cache can warm between passes; timings are indicative only.'
