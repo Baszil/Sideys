@@ -1,7 +1,7 @@
 ﻿param([ValidateSet('','normal','before-reconnect','after-reconnect','before-reboot','after-reboot','dns','bypass-off','other')][string]$Stage='')
 $ErrorActionPreference='Stop'
 if (!$Stage) {
-    Write-Host 'Sideys 1.0 RC14 - practical state capture (read-only)'
+    Write-Host 'Sideys 1.0 RC15 - practical state capture (read-only)'
     Write-Host '1. Normal operation / browser check'
     Write-Host '2. Before VPN reconnect'
     Write-Host '3. After VPN reconnect'
@@ -55,7 +55,7 @@ Save-Section 'startup.txt' {
     $task.Definition.Actions | ForEach-Object { 'Action: '+$_.Path+' '+$_.Arguments }
 }
 Save-Section 'dns-channel.txt' { Get-WinEvent -ListLog 'Microsoft-Windows-DNS-Client/Operational' | Select-Object LogName,IsEnabled,RecordCount,MaximumSizeInBytes | Format-List | Out-String }
-foreach ($name in @('rules.json','windows-settings.json','owned-routes.json')) {
+foreach ($name in @('rules.json','windows-settings.json','owned-routes.json','owned-routes.json.wal')) {
     $path=Join-Path $data $name
     if(Test-Path -LiteralPath $path) { try {Copy-Item -LiteralPath $path -Destination $dir -ErrorAction Stop} catch {$errors.Add($name+': '+$_.Exception.Message)} }
     else { 'Not present: '+$name | Add-Content -LiteralPath (Join-Path $dir 'missing.txt') -Encoding utf8 }

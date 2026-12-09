@@ -18,51 +18,14 @@ namespace RouteMyHide.Windows
         [DataMember] public uint Protocol {get;private set;}
         internal OwnedRoute(string address,string gateway,ulong luid,uint metric,uint protocol)
         {Address=address;Gateway=gateway;Luid=luid;Metric=metric;Protocol=protocol;}
+        private IPAddress parsedAddress,parsedGateway;
+        internal IPAddress ParsedAddress {get{return parsedAddress??(parsedAddress=IPAddress.Parse(Address));}}
+        internal IPAddress ParsedGateway {get{return parsedGateway??(parsedGateway=IPAddress.Parse(Gateway));}}
         internal bool Key(NativeRoutes.RouteRow route)
         {
-            return route.InterfaceLuid==Luid&&NativeRoutes.HostRoute(route,IPAddress.Parse(Address))&&route.NextHop.Address().GetAddressBytes().SequenceEqual(IPAddress.Parse(Gateway).GetAddressBytes());
+            return route.InterfaceLuid==Luid&&NativeRoutes.HostRoute(route,ParsedAddress)&&route.NextHop.Address().GetAddressBytes().SequenceEqual(ParsedGateway.GetAddressBytes());
         }
         internal bool Owns(NativeRoutes.RouteRow route) { return Key(route)&&route.Metric==Metric&&route.Protocol==Protocol; }
-    }
-    // Same JSON array format as all previous releases. Each immutable ownership
-    // record is serialized once; every mutation still publishes a complete atomic,
-    // flushed snapshot BEFORE CreateIpForwardEntry2. No batch of uncreated intents.
-    internal sealed class OwnedRouteJournal
-    {
-        private readonly string path;
-        private readonly DataContractJsonSerializer serializer=new DataContractJsonSerializer(typeof(OwnedRoute));
-        private Dictionary<OwnedRoute,byte[]> encoded=new Dictionary<OwnedRoute,byte[]>();
-        internal int SerializedRecords {get;private set;}
-        internal OwnedRouteJournal(string path){this.path=path;}
-        internal void Save(List<OwnedRoute> records)
-        {
-            var next=new Dictionary<OwnedRoute,byte[]>();
-            // Build the complete image before touching the prior journal.
-            using(var image=new MemoryStream())
-            {
-                image.WriteByte((byte)'[');
-                bool first=true;
-                foreach(var record in records)
-                {
-                    byte[] bytes;
-                    if(!encoded.TryGetValue(record,out bytes))
-                    {
-                        using(var single=new MemoryStream()){serializer.WriteObject(single,record);bytes=single.ToArray();}
-                        SerializedRecords++;
-                    }
-                    next.Add(record,bytes);
-                    if(!first)image.WriteByte((byte)',');first=false;
-                    image.Write(bytes,0,bytes.Length);
-                }
-                image.WriteByte((byte)']');
-                Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path)));
-                string temporary=path+".tmp";
-                using(var stream=new FileStream(temporary,FileMode.Create,FileAccess.Write,FileShare.None))
-                {stream.Write(image.GetBuffer(),0,checked((int)image.Length));stream.Flush(true);}
-                if(File.Exists(path))File.Replace(temporary,path,null);else File.Move(temporary,path);
-            }
-            encoded=next;
-        }
     }
     internal sealed class RouteDisplay
     {
@@ -96,6 +59,9 @@ namespace RouteMyHide.Windows
     {
         private readonly string ledgerPath;
         private readonly OwnedRouteJournal journal;
+        private readonly List<OwnedRoute> pendingRemovals=new List<OwnedRoute>();
+        private readonly List<OwnedRoute> unexecutedIntents=new List<OwnedRoute>();
+        internal bool JournalFaulted {get{return journal.Faulted;}}
         private readonly Action<string> log;
         private List<OwnedRoute> owned;
         private readonly Discovery discovery=new Discovery();
@@ -164,11 +130,18 @@ namespace RouteMyHide.Windows
         public RouteEngine(string folder,Action<string> logger)
         {
             ledgerPath=Path.Combine(folder,"owned-routes.json"); journal=new OwnedRouteJournal(ledgerPath); log=logger;
-            owned=File.Exists(ledgerPath)?JsonFile.Load<List<OwnedRoute>>(ledgerPath):new List<OwnedRoute>();
-            if(owned==null||owned.Any(record=>record==null||record.Protocol!=NativeRoutes.RouteProtocol||record.Metric!=NativeRoutes.RouteMetric||!Discovery.PublicAddress(IPAddress.Parse(record.Address))||record.Luid==0||IPAddress.Parse(record.Gateway).AddressFamily!=IPAddress.Parse(record.Address).AddressFamily)) throw new IOException("Некорректный журнал собственных маршрутов. Автоматическое удаление заблокировано: "+ledgerPath);
+            owned=journal.Load();
         }
-        private void Save() { journal.Save(owned); }
-        private void Forget(OwnedRoute record) { owned.Remove(record); try { Save(); } catch { owned.Add(record); throw; } }
+        private void Forget(OwnedRoute record) { owned.Remove(record);pendingRemovals.Add(record); }
+        private void FlushRemovals()
+        {
+            if(pendingRemovals.Count==0)return;
+            journal.Commit(new OwnedRoute[0],pendingRemovals);pendingRemovals.Clear();
+        }
+        private void RequireJournal()
+        {
+            if(journal.Faulted)throw new IOException("Route journal write failed; stop and recover before continuing.");
+        }
         private bool Remove(OwnedRoute record,List<NativeRoutes.RouteRow> table)
         {
             var matching=table.Where(record.Key).ToList();
@@ -176,8 +149,8 @@ namespace RouteMyHide.Windows
             var route=matching.FirstOrDefault(record.Owns);
             if(route.InterfaceLuid==0) { log("KEEP чужой/изменённый маршрут "+record.Address); Forget(record); return true; }
             // Re-read immediately before deletion; never delete by destination alone.
-            var fresh=NativeRoutes.Table().FirstOrDefault(record.Owns);
-            if(fresh.InterfaceLuid==0) { Forget(record); return true; }
+            NativeRoutes.RouteRow fresh;
+            if(!NativeRoutes.TryGetExact(route,record.Owns,out fresh)) { Forget(record); return true; }
             uint code=NativeRoutes.Remove(fresh);
             if(code!=0 && code!=1168 && code!=2) { log("ERROR DELETE "+record.Address+" Windows="+code); return false; }
             table.RemoveAll(record.Owns); Forget(record); log("DELETE "+record.Address+" via "+record.Gateway); return true;
@@ -185,10 +158,24 @@ namespace RouteMyHide.Windows
         public void Stop()
         {
             discovery.StopEvents(); discovery.Reset(); reportedHosts.Clear(); reportedProblems.Clear(); nextSummary=DateTime.MinValue;
-            if(owned.Count==0) return;
-            var table=NativeRoutes.Table();
-            foreach(var record in owned.ToArray()) Remove(record,table);
+            if(journal.Faulted)
+            {
+                // A failed flush may have published a complete frame. Reload disk first;
+                // do not delete any route we KNOW was never created or already removed.
+                var knownGone=new HashSet<string>(pendingRemovals.Concat(unexecutedIntents).Select(OwnedRouteJournal.RecordKey),StringComparer.Ordinal);
+                owned=journal.Load();pendingRemovals.Clear();
+                foreach(var record in owned.Where(item=>knownGone.Contains(OwnedRouteJournal.RecordKey(item))).ToArray())Forget(record);
+                FlushRemovals();unexecutedIntents.Clear();
+            }
+            if(owned.Count!=0)
+            {
+                var table=NativeRoutes.Table();
+                try{foreach(var record in owned.ToArray()) Remove(record,table);}
+                finally{FlushRemovals();}
+            }
+            else FlushRemovals();
             if(owned.Count!=0) throw new IOException("Не удалось удалить "+owned.Count+" собственных маршрутов. Журнал сохранён; повтори восстановление.");
+            journal.FinishEmpty();
         }
         private string Add(IPAddress address,IPAddress gateway,uint index,ulong luid,List<NativeRoutes.RouteRow> table)
         {
@@ -196,9 +183,12 @@ namespace RouteMyHide.Windows
             var record=new OwnedRoute(address.ToString(),gateway.ToString(),luid,route.Metric,route.Protocol);
             // Intent is durable before modification. Existing routes are never adopted.
             if(NativeRoutes.ExactExists(route,record.Key)) return "Чужой маршрут";
-            owned.Add(record); try { Save(); } catch { owned.Remove(record); throw; }
+            RequireJournal();
+            try{journal.Commit(new[]{record},new OwnedRoute[0]);}
+            catch{if(journal.Faulted)unexecutedIntents.Add(record);throw;}
+            owned.Add(record);
             uint code=NativeRoutes.Add(route);
-            if(code!=0) { Forget(record); log("ERROR ADD "+address+" Windows="+code); return "Ошибка добавления: "+code; }
+            if(code!=0) { Forget(record);FlushRemovals(); log("ERROR ADD "+address+" Windows="+code); return "Ошибка добавления: "+code; }
             table.Add(route); log("ADD "+address+" via "+gateway+" if="+index); return "Создан Sideys";
         }
         public List<RouteDisplay> Refresh(RuleCatalog catalog,string adapterId,bool allowShared,int seedInterval)
@@ -209,6 +199,7 @@ namespace RouteMyHide.Windows
         }
         private List<RouteDisplay> Refresh(RuleCatalog catalog,AdapterChoice adapter,bool allowShared,int seedInterval,bool allowQuiet=true,bool useEvents=false)
         {
+            RequireJournal();
             var watch=System.Diagnostics.Stopwatch.StartNew();
             long cpuStart=ThreadCpuClock.ReadTicks();
             var observations=discovery.Collect(catalog,seedInterval,log,allowQuiet,useEvents);
@@ -231,12 +222,16 @@ namespace RouteMyHide.Windows
                     wanted[observation.Address.ToString()]=luid;
                 }
             }
-            foreach(var record in owned.ToArray())
+            try
             {
-                ulong desiredLuid; var gateway=adapter.Gateway(IPAddress.Parse(record.Address));
-                if(!wanted.TryGetValue(record.Address,out desiredLuid)||desiredLuid!=record.Luid||gateway==null||gateway.ToString()!=record.Gateway) { if(!Remove(record,table)) throw new IOException("Не удалось убрать прежний маршрут: "+record.Address); }
-                else if(!initialIndex.HasOwned(IPAddress.Parse(record.Address),record)) { log("Маршрут исчез или изменён: "+record.Address); Forget(record); }
+                foreach(var record in owned.ToArray())
+                {
+                    ulong desiredLuid; var gateway=adapter.Gateway(record.ParsedAddress);
+                    if(!wanted.TryGetValue(record.Address,out desiredLuid)||desiredLuid!=record.Luid||gateway==null||gateway.ToString()!=record.Gateway) { if(!Remove(record,table)) throw new IOException("Не удалось убрать прежний маршрут: "+record.Address); }
+                    else if(!initialIndex.HasOwned(record.ParsedAddress,record)) { log("Маршрут исчез или изменён: "+record.Address); Forget(record); }
+                }
             }
+            finally{FlushRemovals();}
             var hostIndex=new HostRouteIndex(table);
             var ownedByAddress=owned.ToLookup(record=>record.Address,StringComparer.Ordinal);
             var results=new List<RouteDisplay>();
@@ -270,6 +265,7 @@ namespace RouteMyHide.Windows
                 }
                 catch(Exception error) { display.State="Ошибка: "+error.GetBaseException().Message; log("ERROR "+address+": "+error.GetBaseException().Message); }
             }
+            RequireJournal();
             var currentProblems=new Dictionary<string,string>();
             foreach(var display in results.Where(row=>row.State!="Собственный маршрут"&&row.State!="Создан Sideys"&&row.State!="Уже напрямую (маршрут Windows)"))
             {
@@ -281,7 +277,7 @@ namespace RouteMyHide.Windows
             reportedProblems.Clear(); foreach(var item in currentProblems) reportedProblems.Add(item.Key,item.Value);
             LastRouteCpuMilliseconds=ThreadCpuClock.ElapsedMilliseconds(routeCpuStart);
             LastRouteMilliseconds=Math.Max(0,watch.ElapsedMilliseconds-LastDiscoveryMilliseconds);
-            if(DateTime.UtcNow>=nextSummary) { log("REFRESH: "+results.Count+" адресов, "+owned.Count+" собственных маршрутов; "+watch.ElapsedMilliseconds+" ms; DNS CPU ms="+LastDiscoveryCpuMilliseconds.ToString("F2",System.Globalization.CultureInfo.InvariantCulture)+"; route CPU ms="+LastRouteCpuMilliseconds.ToString("F2",System.Globalization.CultureInfo.InvariantCulture)+"; "+adapter.Display); nextSummary=DateTime.UtcNow.AddSeconds(30); }
+            if(DateTime.UtcNow>=nextSummary) { log("REFRESH: "+results.Count+" адресов, "+owned.Count+" собственных маршрутов; "+watch.ElapsedMilliseconds+" ms; DNS CPU ms="+LastDiscoveryCpuMilliseconds.ToString("F2",System.Globalization.CultureInfo.InvariantCulture)+"; route CPU ms="+LastRouteCpuMilliseconds.ToString("F2",System.Globalization.CultureInfo.InvariantCulture)+"; journalFlushes="+journal.Flushes+"; adapterCache "+AdapterChoice.CacheStatistics+"; "+adapter.Display); nextSummary=DateTime.UtcNow.AddSeconds(30); }
             return results;
         }
     }

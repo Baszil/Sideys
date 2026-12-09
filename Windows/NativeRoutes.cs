@@ -19,17 +19,21 @@ namespace RouteMyHide.Windows
         private readonly long maxAge;
         private List<AdapterChoice> snapshot;
         private long captured;
+        private int hits,reads,forced,expired,invalidated;
+        internal string Statistics {get{lock(gate)return "hits="+hits+" reads="+reads+" forced="+forced+" expired="+expired+" invalidated="+invalidated;}}
         internal AdapterSnapshotCache(Func<List<AdapterChoice>> read,Func<long> clock,long maxAge)
         { this.read=read; this.clock=clock; this.maxAge=maxAge; }
-        internal void Invalidate() { lock(gate) {snapshot=null;} }
+        internal void Invalidate() { lock(gate) {snapshot=null;invalidated++;} }
         internal List<AdapterChoice> Get(bool force,out bool hit,long? maxAgeOverride=null)
         {
             lock(gate)
             {
                 long now=clock();
                 hit=!force&&snapshot!=null&&now>=captured&&now-captured<(maxAgeOverride??maxAge);
+                if(hit)hits++;
                 if(!hit)
                 {
+                    reads++;if(force)forced++;else if(snapshot!=null)expired++;
                     snapshot=null; // Never fall back to stale data after a failed read.
                     var fresh=read();
                     if(fresh==null)throw new InvalidOperationException("Adapter snapshot unavailable.");
@@ -54,6 +58,7 @@ namespace RouteMyHide.Windows
         internal static void SetNativeNotifications(bool enabled){System.Threading.Volatile.Write(ref nativeNotifications,enabled?1:0);cache.Invalidate();}
         internal static void InvalidateSnapshot() {cache.Invalidate();}
         internal static List<AdapterChoice> FindCached(bool force,out bool hit) {return cache.Get(force,out hit,System.Threading.Volatile.Read(ref nativeNotifications)!=0?15L*System.Diagnostics.Stopwatch.Frequency:5L*System.Diagnostics.Stopwatch.Frequency);}
+        internal static string CacheStatistics {get{return cache.Statistics;}}
         public static List<AdapterChoice> Find()
         {
             var choices=new List<AdapterChoice>();
@@ -159,15 +164,17 @@ namespace RouteMyHide.Windows
         }
         // The exact native lookup uses destination prefix, next hop and interface LUID.
         // Fall back to the full-table check on unexpected native errors.
-        internal static bool ExactExists(RouteRow route,Func<RouteRow,bool> matches)
+        internal static bool TryGetExact(RouteRow route,Func<RouteRow,bool> matches,out RouteRow found)
         {
+            var requested=route;
             uint code=GetIpForwardEntry2(ref route);
-            if(code==0&&matches(route))return true;
-            // The previous ownership key ignores IPv6 scope in the next-hop bytes.
-            // Preserve that check for IPv6 even when the exact scoped lookup misses.
-            if(code==1168&&route.Destination.Address.Family==2)return false;
-            return Table().Any(matches);
+            if(code==0&&matches(route)){found=route;return true;}
+            // IPv6 scope compatibility and unexpected API errors retain the full-table guard.
+            if(requested.Destination.Address.Family==2&&code==1168){found=new RouteRow();return false;}
+            found=Table().FirstOrDefault(matches);return found.InterfaceLuid!=0;
         }
+        internal static bool ExactExists(RouteRow route,Func<RouteRow,bool> matches)
+        {RouteRow found;return TryGetExact(route,matches,out found);}
         internal static uint Add(RouteRow row) { return CreateIpForwardEntry2(ref row); }
         internal static uint Remove(RouteRow row) { return DeleteIpForwardEntry2(ref row); }
         internal static bool Best(IPAddress address,out RouteRow row,out string source)

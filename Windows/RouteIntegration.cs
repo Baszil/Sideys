@@ -20,13 +20,13 @@ namespace RouteMyHide.Windows
         private static void EmptyLedger(string folder)
         {
             string path=Path.Combine(folder,"owned-routes.json");
-            if(File.Exists(path)) Require(JsonFile.Load<List<OwnedRoute>>(path).Count==0,"Журнал собственных маршрутов не пуст; требуется восстановление.");
+            Require(OwnedRouteJournal.Read(path).Count==0,"Журнал собственных маршрутов не пуст; требуется восстановление.");
         }
         internal static string Run(string folder,string adapterId,Action<string> logger,IProgress<string> progress,CancellationToken token)
         {
             int passed=0, failed=0, skipped=0;
             Action<string> write=line=>progress.Report(line);
-            write("Sideys 1.0 RC14 | активный тест | "+DateTime.Now.ToString("s"));
+            write("Sideys 1.0 RC15 | активный тест | "+DateTime.Now.ToString("s"));
             write("Только TEST-NET / 2001:db8. Трафик не отправляется, VPN не отключается, каталог пользователя не меняется.");
             EmptyLedger(folder);
             var adapter=AdapterChoice.Find().FirstOrDefault(item=>item.Id==adapterId);
@@ -47,7 +47,7 @@ namespace RouteMyHide.Windows
                     var engine=new RouteEngine(folder,logger); started=true;
                     Action verify=delegate {
                         NativeRoutes.RouteRow best; string selected;
-                        var records=JsonFile.Load<List<OwnedRoute>>(Path.Combine(folder,"owned-routes.json"));
+                        var records=OwnedRouteJournal.Read(Path.Combine(folder,"owned-routes.json"));
                         Require(records.Count==1&&records[0].Address==address.ToString()&&NativeRoutes.Table().Any(records[0].Owns),"Собственный тестовый маршрут не подтверждён.");
                         Require(NativeRoutes.Best(address,out best,out selected)&&best.InterfaceIndex==index,"Windows не выбрала прямой интерфейс.");
                     };
@@ -55,7 +55,7 @@ namespace RouteMyHide.Windows
                     token.ThrowIfCancellationRequested();
                     engine.Refresh(catalog,adapterId,false,15); verify(); passed++;write("[OK] повторный refresh без дублирования");
                     // Simulate external removal of only the owned reserved route (not a VPN reconnect).
-                    var ownedRecord=JsonFile.Load<List<OwnedRoute>>(Path.Combine(folder,"owned-routes.json")).Single();
+                    var ownedRecord=OwnedRouteJournal.Read(Path.Combine(folder,"owned-routes.json")).Single();
                     var lostRoute=NativeRoutes.Table().Single(ownedRecord.Owns);
                     Require(NativeRoutes.ExactExists(lostRoute,ownedRecord.Key),"Точечная проверка не нашла существующий маршрут.");
                     Require(NativeRoutes.Remove(lostRoute)==0,"Не удалось имитировать исчезновение тестового маршрута.");

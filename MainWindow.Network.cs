@@ -69,7 +69,7 @@ namespace RouteMyHideApp
             if(changed||DateTime.UtcNow>=nextAdapterPoll)
             {
                 nextAdapterPoll=DateTime.UtcNow.AddSeconds(nativeInterfaceHandle!=IntPtr.Zero?15:5);
-                try {RefreshAdapters(changed);} catch(Exception error){Log("NETWORK adapters: "+error.Message);}
+                try {RefreshAdapters(false);} catch(Exception error){Log("NETWORK adapters: "+error.Message);}
             }
             if(changed){Log("NETWORK notification: address/availability/resume; recheck requested");if(enabled)RequestRefresh();}
         }

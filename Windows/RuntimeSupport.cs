@@ -56,14 +56,19 @@ namespace RouteMyHide.Windows
             byte[] data=Encoding.GetBytes(line+Environment.NewLine);
             if(data.Length>maximumBytes) data=Encoding.GetBytes("[log entry exceeds size limit]"+Environment.NewLine);
             if(data.Length>maximumBytes)return;
-            if(File.Exists(path)&&new FileInfo(path).Length+data.Length>maximumBytes)
+            bool written=false;
+            using(var stream=new FileStream(path,FileMode.OpenOrCreate,FileAccess.Write,FileShare.Read))
+            {
+                if(stream.Length+data.Length<=maximumBytes)
+                {stream.Seek(0,SeekOrigin.End);stream.Write(data,0,data.Length);written=true;}
+            }
+            if(!written)
             {
                 if(File.Exists(path+".2"))File.Delete(path+".2");
                 if(File.Exists(path+".1"))File.Move(path+".1",path+".2");
-                // A legacy oversized log is retained in the rotation, until it ages out.
                 File.Move(path,path+".1");
+                using(var stream=new FileStream(path,FileMode.Append,FileAccess.Write,FileShare.Read))stream.Write(data,0,data.Length);
             }
-            using(var stream=new FileStream(path,FileMode.Append,FileAccess.Write,FileShare.Read))stream.Write(data,0,data.Length);
             if(lastPruned.Date!=now.Date)
             {
                 Prune(now);

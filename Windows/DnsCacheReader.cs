@@ -16,7 +16,8 @@ namespace RouteMyHide.Windows
         internal string Entry, Name;
         internal IPAddress Address;
         internal uint TtlSeconds;
-        internal string Key { get { return Entry + "|" + Name + "|" + Address; } }
+        private string key;
+        internal string Key { get { return key??(key=Entry + "|" + Name + "|" + Address); } }
     }
     internal sealed class DnsCacheReader
     {

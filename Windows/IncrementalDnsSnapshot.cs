@@ -51,36 +51,63 @@ namespace RouteMyHide.Windows
                 Audits++;
                 // Compare a stable intersection/union if the cache changed during the audit.
                 var candidate=Flatten(rows);
-                if(!Keys(candidate).SetEquals(Keys(fresh)))
+                var freshKeys=Keys(fresh);var candidateKeys=Keys(candidate);
+                if(!candidateKeys.SetEquals(freshKeys))
                 {
                     Dictionary<string,DnsIndexEntry> secondIndex;
                     List<DnsCacheRecord> second;
-                    var freshKeys=Keys(fresh);var candidateKeys=Keys(candidate);
-                    // A missing address always requires the original independent full repeat.
-                    // For extra-only differences the first full read already covers every
-                    // candidate address that remains valid. Recheck only discrepant entries,
-                    // provided the entire index/query plan has remained stable.
-                    var extraNames=new HashSet<string>(candidate.Where(row=>!freshKeys.Contains(row.Key)).Select(row=>row.Entry),Comparer);
+                    // Recheck the symmetric difference, not just candidate-only rows.
+                    // The profile showed candidate-only discrepancies; confirm both directions.
+                    // All index changes (even unrelated ones) and dependent aliases must
+                    // be included. A confirmed NEW address still requires a full repeat.
+                    var dirty=new HashSet<string>(candidate.Where(row=>!freshKeys.Contains(row.Key)).Select(row=>row.Entry),Comparer);
+                    dirty.UnionWith(fresh.Where(row=>!candidateKeys.Contains(row.Key)).Select(row=>row.Entry));
                     bool targeted=false;
-                    if(freshKeys.IsSubsetOf(candidateKeys)&&extraNames.Count>0)
+                    string reason="confirmed";
+                    int discrepantNames=dirty.Count,indexChanges=0,lookupCount=0;
+                    secondIndex=null;second=null;
+                    try
                     {
                         var checkIndex=readIndex();IndexReads++;
-                        if(checkIndex.Count==nextIndex.Count&&checkIndex.All(pair=>nextIndex.ContainsKey(pair.Key)&&nextIndex[pair.Key].Signature==pair.Value.Signature))
+                        
+                        foreach(var pair in checkIndex)
                         {
-                            var lookup=new HashSet<string>(extraNames.Where(nextIndex.ContainsKey),Comparer);
-                            var checkedRows=readNames(nextIndex,lookup);
-                            if(checkedRows.All(row=>lookup.Contains(row.Entry)&&candidateKeys.Contains(row.Key)))
-                            {
-                                secondIndex=nextIndex;
-                                second=fresh.Where(row=>!extraNames.Contains(row.Entry)).Concat(checkedRows).ToList();
-                                AuditTargeted++;AuditTargetedNames+=lookup.Count;
-                                targeted=true;
-                            }
-                            else {secondIndex=null;second=null;}
+                            DnsIndexEntry previous;
+                            if(!nextIndex.TryGetValue(pair.Key,out previous)||previous.Signature!=pair.Value.Signature){dirty.Add(pair.Key);indexChanges++;}
+                            else {pair.Value.Dependencies=previous.Dependencies;pair.Value.ChainObserved=previous.ChainObserved;}
                         }
-                        else {secondIndex=null;second=null;}
+                        foreach(var name in nextIndex.Keys)if(!checkIndex.ContainsKey(name)){dirty.Add(name);indexChanges++;}
+                        var observedAliases=new HashSet<string>(fresh.Where(row=>!Comparer.Equals(row.Entry,row.Name)).Select(row=>row.Entry),Comparer);
+                        bool expanded;
+                        do
+                        {
+                            expanded=false;
+                            foreach(var pair in checkIndex)
+                            {
+                                if(dirty.Contains(pair.Key)||!(pair.Value.Alias||pair.Value.ChainObserved||observedAliases.Contains(pair.Key)))continue;
+                                if(pair.Value.Dependencies==null||pair.Value.Dependencies.Overlaps(dirty)){dirty.Add(pair.Key);expanded=true;}
+                            }
+                        }while(expanded);
+                        // Inconsistent row/index or large confirmation plan: use the original full repeat.
+                        var lookup=new HashSet<string>(dirty.Where(checkIndex.ContainsKey),Comparer);lookupCount=lookup.Count;
+                        if(fresh.Any(row=>!nextIndex.ContainsKey(row.Entry)))reason="row-without-index";
+                        else if(lookup.Count>Math.Max(8,checkIndex.Count/3))reason="confirmation-too-wide";
+                        else
+                        {
+                            var checkedRows=readNames(checkIndex,lookup);
+                            if(checkedRows.Any(row=>!lookup.Contains(row.Entry)))reason="unexpected-entry";
+                            else if(checkedRows.Any(row=>!candidateKeys.Contains(row.Key)))reason="new-address-confirmed";
+                            else
+                            {
+                                secondIndex=checkIndex;
+                                second=fresh.Where(row=>!dirty.Contains(row.Entry)).Concat(checkedRows).ToList();
+                                AuditTargeted++;AuditTargetedNames+=lookup.Count;targeted=true;
+                            }
+                        }
                     }
-                    else {secondIndex=null;second=null;}
+                    catch(InvalidOperationException error){reason="confirmation-invalid: "+error.Message;}
+                    catch(TimeoutException error){reason="confirmation-timeout: "+error.Message;}
+                    log("DNS INCREMENTAL audit confirmation | mode="+(targeted?"targeted":"full")+" reason="+reason+" discrepant="+discrepantNames+" indexChanges="+indexChanges+" lookup="+lookupCount);
                     if(!targeted)
                     {
                         secondIndex=new Dictionary<string,DnsIndexEntry>(Comparer);

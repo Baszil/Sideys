@@ -53,8 +53,8 @@ namespace RouteMyHide.Windows
             report.Check("IP Helper: чтение таблицы маршрутов",delegate {routes=NativeRoutes.Table();Require(routes.Count>0,"Таблица пуста");report.Write("    Маршрутов: "+routes.Count);});
             if(routes!=null) report.Check("Журнал собственных маршрутов: чтение и сопоставление",delegate {
                 string path=Path.Combine(folder,"owned-routes.json");
-                if(!File.Exists(path)){report.Write("    Журнал отсутствует (нет записей)");return;}
-                var owned=JsonFile.Load<List<OwnedRoute>>(path);Require(owned!=null,"Пустой журнал"); int existing=owned.Count(record=>routes.Any(record.Owns));report.Write("    Записей: "+owned.Count+"; совпало со снимком: "+existing);
+                if(!File.Exists(path)&&!File.Exists(path+".wal")){report.Write("    Журнал отсутствует (нет записей)");return;}
+                var owned=OwnedRouteJournal.Read(path);Require(owned!=null,"Пустой журнал"); int existing=owned.Count(record=>routes.Any(record.Owns));report.Write("    Записей: "+owned.Count+"; совпало со снимком: "+existing);
                 if(existing!=owned.Count)report.Warn("Журнал и снимок отличаются; возможен параллельный цикл обновления");
                 if(!enabled&&existing>0)report.Warn("При выключенном обходе присутствуют собственные маршруты");
             });
