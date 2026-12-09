@@ -51,6 +51,10 @@ namespace RouteMyHide.Windows
             if(!rows.TryGetValue(address,out list)) rows.Add(address,list=new List<NativeRoutes.RouteRow>());
             list.Add(row);
         }
+        // The only table mutation before this call is removal. Rebuild whenever
+        // the list shrank; forgetting ownership without deleting a row is not a mutation.
+        internal HostRouteIndex AfterRemovals(List<NativeRoutes.RouteRow> table,int previousCount)
+        {return table.Count==previousCount?this:new HostRouteIndex(table);}
         internal bool HasHost(IPAddress address) { return rows.ContainsKey(address); }
         internal bool HasOwned(IPAddress address,OwnedRoute record)
         { List<NativeRoutes.RouteRow> list; return rows.TryGetValue(address,out list)&&list.Any(record.Owns); }
@@ -215,6 +219,7 @@ namespace RouteMyHide.Windows
             foreach(var host in observedHosts.Where(host=>!reportedHosts.Contains(host)).OrderBy(host=>host)) log("DNS FOUND "+host);
             reportedHosts.Clear(); reportedHosts.UnionWith(observedHosts);
             var table=NativeRoutes.Table();
+            int initialTableCount=table.Count;
             var initialIndex=new HostRouteIndex(table);
             var wanted=new Dictionary<string,ulong>();
             var adapterLuids=new Dictionary<uint,ulong>();
@@ -237,13 +242,16 @@ namespace RouteMyHide.Windows
                 }
             }
             finally{FlushRemovals();}
-            var hostIndex=new HostRouteIndex(table);
+            var hostIndex=initialIndex.AfterRemovals(table,initialTableCount);
             var ownedByAddress=owned.ToLookup(record=>record.Address,StringComparer.Ordinal);
             var results=new List<RouteDisplay>();
-            foreach(var observation in observations.Values.OrderBy(value=>value.Hosts.OrderBy(host=>host).First()).ThenBy(value=>value.Address.ToString()))
+            // Compute each display key and sorted host list once, not once for
+            // ordering and twice again for the display. Preserve the same comparer.
+            foreach(var item in observations.Values.Select(value=>new{Observation=value,Address=value.Address.ToString(),Hosts=value.Hosts.OrderBy(host=>host).ToArray()}).OrderBy(value=>value.Hosts[0]).ThenBy(value=>value.Address))
             {
+                var observation=item.Observation;
                 var address=observation.Address; uint index=adapter.Index(address); var gateway=adapter.Gateway(address);
-                var display=new RouteDisplay { Address=address.ToString(),Hosts=String.Join(", ",observation.Hosts.OrderBy(host=>host)),State="", SharedHosts=observation.OtherHosts.OrderBy(host=>host).ToArray(), MatchedHosts=observation.Hosts.OrderBy(host=>host).ToArray() };
+                var display=new RouteDisplay { Address=item.Address,Hosts=String.Join(", ",item.Hosts),State="", SharedHosts=observation.OtherHosts.OrderBy(host=>host).ToArray(), MatchedHosts=item.Hosts };
                 results.Add(display);
                 try
                 {

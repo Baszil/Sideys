@@ -38,6 +38,19 @@ namespace RouteMyHide.Windows
         }
         internal void Reset(){previous=null;unchanged=0;lastRead=DateTime.MinValue;}
     }
+    // Only the initial parity gate delays our own network lookups. The batch
+    // is released in the same cycle, including on a failed or rejected read.
+    internal sealed class SeedLaunchBatch : IDisposable
+    {
+        private readonly Action<string> start;
+        private readonly List<string> deferred;
+        internal SeedLaunchBatch(bool defer,Action<string> startLookup)
+        {start=startLookup;if(defer)deferred=new List<string>();}
+        internal void Request(string host)
+        {if(deferred==null)start(host);else deferred.Add(host);}
+        public void Dispose()
+        {if(deferred!=null){foreach(var host in deferred)start(host);deferred.Clear();}}
+    }
     internal sealed class Discovery
     {
         internal static bool PublicAddress(IPAddress address)
@@ -121,6 +134,16 @@ namespace RouteMyHide.Windows
             seeds.Clear(); recent.Clear(); otherRecent.Clear(); scanCadence.Reset(); cacheReader.ResetIncremental(); rulesSignature=null;matchSignature=null;matchCache.Clear();
         }
         internal void InvalidateScan(){scanCadence.Reset();cacheReader.ResetIncremental();}
+        private void StartSeedLookup(string host,int seedInterval,Action<string> log)
+        {
+            var lookup=seeds[host];
+            try
+            {
+                lookup.Pending=Dns.GetHostAddressesAsync(host);
+                lookup.Pending.ContinueWith(task=>{var ignored=task.Exception;},TaskContinuationOptions.OnlyOnFaulted);
+            }
+            catch(Exception error){lookup.NextAttempt=DateTime.UtcNow.AddSeconds(seedInterval);log("DNS "+host+": "+error.Message);}
+        }
         internal Dictionary<IPAddress,AddressObservation> Collect(RuleCatalog catalog,int seedInterval,Action<string> log,bool allowQuiet=true,bool useEvents=false)
         {
             var groups=catalog.Groups.Where(group=>group.Enabled).ToList();
@@ -148,77 +171,77 @@ namespace RouteMyHide.Windows
             bool newSeedAddress=false;
             var seedNames=new HashSet<string>(groups.SelectMany(group=>group.Domains.Concat(group.Hosts)).Distinct().Take(256),StringComparer.OrdinalIgnoreCase);
             foreach(var key in seeds.Keys.Where(key=>!seedNames.Contains(key)).ToArray()) seeds.Remove(key);
-            foreach(var host in seedNames)
+            bool deferSeeds=useEvents&&cacheReader.InitialVerificationPending;
+            using(var launchBatch=new SeedLaunchBatch(deferSeeds,host=>StartSeedLookup(host,seedInterval,log)))
             {
-                SeedLookup lookup;
-                if(!seeds.TryGetValue(host,out lookup)) seeds.Add(host,lookup=new SeedLookup());
-                if(lookup.Pending!=null&&lookup.Pending.IsCompleted)
+                if(deferSeeds)log("DNS INITIAL: own seed lookups follow initial parity read in the same cycle");
+                foreach(var host in seedNames)
                 {
-                    if(lookup.Pending.Status==TaskStatus.RanToCompletion)
-                        foreach(var address in lookup.Pending.Result.Where(PublicAddress))
+                    SeedLookup lookup;
+                    if(!seeds.TryGetValue(host,out lookup)) seeds.Add(host,lookup=new SeedLookup());
+                    if(lookup.Pending!=null&&lookup.Pending.IsCompleted)
+                    {
+                        if(lookup.Pending.Status==TaskStatus.RanToCompletion)
+                            foreach(var address in lookup.Pending.Result.Where(PublicAddress))
+                            {
+                                RecentAddress prior;
+                                if(!recent.TryGetValue(host+"|"+address,out prior)||prior.Until<=now)newSeedAddress=true;
+                                Remember(recent,host,address,now.AddSeconds(Math.Max(60,seedInterval*2)));
+                            }
+                        lookup.Pending=null; lookup.NextAttempt=now.AddSeconds(seedInterval);
+                    }
+                    if(lookup.Pending==null&&now>=lookup.NextAttempt)
+                    {
+                        launchBatch.Request(host);
+                    }
+                }
+                // Read only; DNS configuration and cache remain unchanged.
+                try
+                {
+                    var observer=signal;
+                    if(observer!=null&&now>=nextLossCheck){observer.CheckLoss();nextLossCheck=now.AddSeconds(4);}
+                    if(observer!=null&&now>=nextStatistics){log("DNS ETW STATS "+observer.Statistics());nextStatistics=now.AddSeconds(15);}
+                    string state=EventMode;
+                    bool modeChanged=eventState!=state;
+                    if(modeChanged){log("DNS MODE "+state);eventState=state;}
+                    int generation=observer==null?0:observer.Generation;
+                    bool pending=observer!=null&&generation!=Volatile.Read(ref acknowledgedGeneration);
+                    bool force=!allowQuiet||rulesSignature!=signature||modeChanged||newSeedAddress;
+                    bool incrementalActive=useEvents&&cacheReader.CanIncrement&&observer!=null&&observer.AddressNamesReady;
+                    if(useEvents&&observer!=null&&!observer.AddressNamesReady){cacheReader.RejectIncremental(log,"ETW stream lost or unavailable");StopEvents();scanCadence.Reset();force=true;}
+                    if(incrementalActive||scanCadence.ShouldRead(now,force,false,pending))
+                    {
+                    List<DnsCacheRecord> records;
+                    if(incrementalActive)
+                    {
+                        try{records=cacheReader.ReadIncremental(now,observer,log);}
+                        catch(Exception failure)
                         {
-                            RecentAddress prior;
-                            if(!recent.TryGetValue(host+"|"+address,out prior)||prior.Until<=now)newSeedAddress=true;
-                            Remember(recent,host,address,now.AddSeconds(Math.Max(60,seedInterval*2)));
+                            cacheReader.RejectIncremental(log,failure.GetBaseException().Message);StopEvents();scanCadence.Reset();
+                            records=cacheReader.Read(log);
                         }
-                    lookup.Pending=null; lookup.NextAttempt=now.AddSeconds(seedInterval);
-                }
-                if(lookup.Pending==null&&now>=lookup.NextAttempt)
-                {
-                    try
-                    {
-                        lookup.Pending=Dns.GetHostAddressesAsync(host);
-                        lookup.Pending.ContinueWith(task=>{var ignored=task.Exception;},TaskContinuationOptions.OnlyOnFaulted);
                     }
-                    catch(Exception error) {lookup.NextAttempt=now.AddSeconds(seedInterval); log("DNS "+host+": "+error.Message);}
-                }
-            }
-            // Read only; DNS configuration and cache remain unchanged.
-            try
-            {
-                var observer=signal;
-                if(observer!=null&&now>=nextLossCheck){observer.CheckLoss();nextLossCheck=now.AddSeconds(4);}
-                if(observer!=null&&now>=nextStatistics){log("DNS ETW STATS "+observer.Statistics());nextStatistics=now.AddSeconds(15);}
-                string state=EventMode;
-                bool modeChanged=eventState!=state;
-                if(modeChanged){log("DNS MODE "+state);eventState=state;}
-                int generation=observer==null?0:observer.Generation;
-                bool pending=observer!=null&&generation!=Volatile.Read(ref acknowledgedGeneration);
-                bool force=!allowQuiet||rulesSignature!=signature||modeChanged||newSeedAddress;
-                bool incrementalActive=useEvents&&cacheReader.CanIncrement&&observer!=null&&observer.AddressNamesReady;
-                if(useEvents&&observer!=null&&!observer.AddressNamesReady){cacheReader.RejectIncremental(log,"ETW stream lost or unavailable");StopEvents();scanCadence.Reset();force=true;}
-                if(incrementalActive||scanCadence.ShouldRead(now,force,false,pending))
-                {
-                List<DnsCacheRecord> records;
-                if(incrementalActive)
-                {
-                    try{records=cacheReader.ReadIncremental(now,observer,log);}
-                    catch(Exception failure)
+                    else records=cacheReader.Read(log);
+                    CacheReads++;
+                    if(cacheReader.Mode!="dnsapi incremental")scanCadence.Completed(now,records);
+                    rulesSignature=signature;
+                    foreach(var record in records)
                     {
-                        cacheReader.RejectIncremental(log,failure.GetBaseException().Message);StopEvents();scanCadence.Reset();
-                        records=cacheReader.Read(log);
+                        IPAddress address=record.Address;
+                        string entry=record.Entry, name=record.Name;
+                        // Preserve recently observed endpoints briefly when the cache expires,
+                        // so browser connection reuse does not immediately lose its route.
+                        if(matches(entry)) Remember(recent,entry,address,now.AddSeconds(60));
+                        else if(!String.IsNullOrWhiteSpace(entry)) { Remember(otherRecent,entry,address,now.AddSeconds(60)); if(matches(name)) Remember(recent,name,address,now.AddSeconds(60)); }
+                        else if(matches(name)) Remember(recent,name,address,now.AddSeconds(60));
                     }
+                    // A notification arriving while WMI is reading remains pending.
+                    Volatile.Write(ref acknowledgedGeneration,generation);
+                    }
+                    else CacheSkips++;
                 }
-                else records=cacheReader.Read(log);
-                CacheReads++;
-                if(cacheReader.Mode!="dnsapi incremental")scanCadence.Completed(now,records);
-                rulesSignature=signature;
-                foreach(var record in records)
-                {
-                    IPAddress address=record.Address;
-                    string entry=record.Entry, name=record.Name;
-                    // Preserve recently observed endpoints briefly when the cache expires,
-                    // so browser connection reuse does not immediately lose its route.
-                    if(matches(entry)) Remember(recent,entry,address,now.AddSeconds(60));
-                    else if(!String.IsNullOrWhiteSpace(entry)) { Remember(otherRecent,entry,address,now.AddSeconds(60)); if(matches(name)) Remember(recent,name,address,now.AddSeconds(60)); }
-                    else if(matches(name)) Remember(recent,name,address,now.AddSeconds(60));
-                }
-                // A notification arriving while WMI is reading remains pending.
-                Volatile.Write(ref acknowledgedGeneration,generation);
-                }
-                else CacheSkips++;
-            }
-            catch(Exception error) { scanCadence.Reset(); if(now>=nextCacheError) { log("DNS-кеш недоступен: "+error.GetBaseException().Message); nextCacheError=now.AddSeconds(30); } }
+                catch(Exception error) { scanCadence.Reset(); if(now>=nextCacheError) { log("DNS-кеш недоступен: "+error.GetBaseException().Message); nextCacheError=now.AddSeconds(30); } }
+            } // release initial seed requests after the cache read, also on fallback
             Prune(recent,now,matches);
             Prune(otherRecent,now,host=>!matches(host));
             foreach(var item in recent.Values) Entry(result,item.Address).Hosts.Add(item.Host);

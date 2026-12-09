@@ -48,7 +48,7 @@
     <Compile Include="Windows\DnsApiCacheReader.cs"/>
     <Compile Include="Windows\IncrementalDnsSnapshot.cs"/>
     <Compile Include="Windows\ProfileRc11.cs"/>
-    <None Include="RC16_Complete.cmd"/><None Include="RC16_Complete.ps1"/>
+    <None Include="RC17_Complete.cmd"/><None Include="RC17_Complete.ps1"/>
     <Compile Include="Windows\DnsEtwSignal.cs"/>
     <Compile Include="Windows\DnsAnswerChanges.cs"/>
     <Compile Include="Windows\ActivityObserver.cs"/>

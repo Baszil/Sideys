@@ -27,6 +27,7 @@ namespace RouteMyHide.Windows
         private bool incrementalRejected;
         private readonly IncrementalDnsSnapshot incremental=new IncrementalDnsSnapshot();
         internal bool CanIncrement {get{return !incrementalRejected&&!directRejected;}}
+        internal bool InitialVerificationPending {get{return !directVerified&&!directRejected;}}
         internal string IncrementalStatistics {get{return incremental.Statistics;}}
         internal void ResetIncremental(){incremental.Reset();}
         internal void RejectIncremental(Action<string> log,string reason)
@@ -60,12 +61,12 @@ namespace RouteMyHide.Windows
         private int parityRetries;
         private DateTime nextParityCheck=DateTime.MinValue;
         internal string Mode { get { return directVerified ? (incremental.Ready&&!incrementalRejected?"dnsapi incremental":"dnsapi direct") : fallback ? "managed" : verified ? "native WMI" : "not verified"; } }
-        private static DnsCacheRecord Make(object type, object status, object data, object entry, object name)
+        internal static bool TryPublicAddress(object data,out IPAddress address)
+        {return IPAddress.TryParse(Convert.ToString(data,CultureInfo.InvariantCulture),out address)&&Discovery.PublicAddress(address);}
+        // Both readers have already validated type, status and parsed address.
+        internal static DnsCacheRecord ProjectValidated(IPAddress address,object entry,object name)
         {
-            IPAddress address;
-            int recordType = Convert.ToInt32(type, CultureInfo.InvariantCulture);
-            if ((recordType != 1 && recordType != 28) || Convert.ToUInt32(status, CultureInfo.InvariantCulture) != 0 || !IPAddress.TryParse(Convert.ToString(data, CultureInfo.InvariantCulture), out address) || !Discovery.PublicAddress(address)) return null;
-            return new DnsCacheRecord { Address=address, Entry=Convert.ToString(entry, CultureInfo.InvariantCulture).TrimEnd('.'), Name=Convert.ToString(name, CultureInfo.InvariantCulture).TrimEnd('.') };
+            return new DnsCacheRecord { Address=address, Entry=Convert.ToString(entry,CultureInfo.InvariantCulture).TrimEnd('.'), Name=Convert.ToString(name,CultureInfo.InvariantCulture).TrimEnd('.') };
         }
         internal static List<DnsCacheRecord> ReadManaged(bool legacy)
         {
@@ -81,8 +82,8 @@ namespace RouteMyHide.Windows
                     if (kind!=1 && kind!=28) continue;
                     var status=record["Status"]; if (Convert.ToUInt32(status)!=0) continue;
                     var data=record["Data"]; IPAddress address;
-                    if (!IPAddress.TryParse(Convert.ToString(data),out address)||!Discovery.PublicAddress(address)) continue;
-                    var row=Make(type,status,data,record["Entry"],record["Name"]); if(row!=null)result.Add(row);
+                    if (!TryPublicAddress(data,out address)) continue;
+                    result.Add(ProjectValidated(address,record["Entry"],record["Name"]));
                 }
             return result;
         }
@@ -212,7 +213,7 @@ namespace RouteMyHide.Windows
         {
             // VARIANT is 16 bytes on x86, 24 on x64; zeroing makes it VT_EMPTY.
             for(int offset=0;offset<(IntPtr.Size==8?24:16);offset+=8) Marshal.WriteInt64(variant,offset,0);
-            try { Check(get(item,name,0,variant,IntPtr.Zero,IntPtr.Zero),"IWbemClassObject.Get("+name+")"); return Marshal.GetObjectForNativeVariant(variant); }
+            try { int status=get(item,name,0,variant,IntPtr.Zero,IntPtr.Zero); if(status<0)Check(status,"IWbemClassObject.Get("+name+")"); return Marshal.GetObjectForNativeVariant(variant); }
             finally { VariantClear(variant); }
         }
         internal static List<DnsCacheRecord> ReadNative()
@@ -256,9 +257,8 @@ namespace RouteMyHide.Windows
                             if(kind!=1&&kind!=28)continue;
                             var state=Property(item,get,variant,"Status"); if(Convert.ToUInt32(state,CultureInfo.InvariantCulture)!=0)continue;
                             var data=Property(item,get,variant,"Data"); IPAddress address;
-                            if(!IPAddress.TryParse(Convert.ToString(data,CultureInfo.InvariantCulture),out address)||!Discovery.PublicAddress(address))continue;
-                            var row=Make(type,state,data,Property(item,get,variant,"Entry"),Property(item,get,variant,"Name"));
-                            if(row!=null)result.Add(row);
+                            if(!TryPublicAddress(data,out address))continue;
+                            result.Add(ProjectValidated(address,Property(item,get,variant,"Entry"),Property(item,get,variant,"Name")));
                         }
                     }
                     finally { for(int i=0;i<batch;i++){IntPtr item=Marshal.ReadIntPtr(buffer,i*IntPtr.Size);if(item!=IntPtr.Zero)Marshal.Release(item);} }

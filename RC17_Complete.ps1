@@ -1,4 +1,4 @@
-﻿# Windows PowerShell 5.1. Single UAC, focused RC16 regression, ordinary CPU, cleanup and report.
+﻿# Windows PowerShell 5.1. Single UAC, focused RC17 regression, ordinary CPU, cleanup and report.
 param([switch]$Fresh,[switch]$ElevatedRun,[string]$RunRoot,[string]$ExpectedSid)
 $ErrorActionPreference='Stop'
 Set-Location -LiteralPath $PSScriptRoot
@@ -8,13 +8,13 @@ $identity=[Security.Principal.WindowsIdentity]::GetCurrent()
 $principal=New-Object Security.Principal.WindowsPrincipal($identity)
 $elevated=$principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 if(-not $elevated -and -not $ElevatedRun){
-    $launchRoot=Join-Path $reports ('RC16-Complete-'+(Get-Date -Format 'yyyyMMdd-HHmmssfff'))
+    $launchRoot=Join-Path $reports ('RC17-Complete-'+(Get-Date -Format 'yyyyMMdd-HHmmssfff'))
     [void][IO.Directory]::CreateDirectory($launchRoot)
     $launchArgs=@('-NoProfile','-ExecutionPolicy','Bypass','-File',('"'+$PSCommandPath+'"'),'-ElevatedRun','-RunRoot',('"'+$launchRoot+'"'),'-ExpectedSid',$identity.User.Value)
     if($Fresh){$launchArgs+='-Fresh'}
     $coordinator=$null;$launchCode=1
     try{
-        Write-Host 'Sideys RC16: confirm ONE Windows UAC prompt. No browser tests or WPR.'
+        Write-Host 'Sideys RC17: confirm ONE Windows UAC prompt. No browser tests or WPR.'
         $coordinator=Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -ArgumentList $launchArgs -Verb RunAs -PassThru
         $coordinator.WaitForExit();$coordinator.Refresh();$launchCode=$coordinator.ExitCode
     }catch{Write-Host ('LAUNCH ERROR: '+$_.Exception.Message);[IO.File]::WriteAllText((Join-Path $launchRoot 'launch-error.txt'),$_.Exception.ToString())}
@@ -28,8 +28,8 @@ if($ElevatedRun){
     if($identity.User.Value -ne $ExpectedSid){throw 'UAC used a different Windows account; no tests started.'}
     if(-not $RunRoot){throw 'Run root missing.'}
     $root=[IO.Path]::GetFullPath($RunRoot)
-    if([IO.Path]::GetDirectoryName($root) -ne [IO.Path]::GetFullPath($reports) -or [IO.Path]::GetFileName($root) -notmatch '^RC16-Complete-\d{8}-\d{9}$'){throw 'Invalid run root.'}
-}else{$root=Join-Path $reports ('RC16-Complete-'+(Get-Date -Format 'yyyyMMdd-HHmmssfff'))}
+    if([IO.Path]::GetDirectoryName($root) -ne [IO.Path]::GetFullPath($reports) -or [IO.Path]::GetFileName($root) -notmatch '^RC17-Complete-\d{8}-\d{9}$'){throw 'Invalid run root.'}
+}else{$root=Join-Path $reports ('RC17-Complete-'+(Get-Date -Format 'yyyyMMdd-HHmmssfff'))}
 $functional=Join-Path $root 'functional';$cpu=Join-Path $root 'cpu'
 [void][IO.Directory]::CreateDirectory($functional);[void][IO.Directory]::CreateDirectory($cpu)
 $encoding=New-Object Text.UTF8Encoding($true)
@@ -84,30 +84,30 @@ function Invoke-CpuWorker([string]$destination,[string]$resumeFrom){
 try{
     $runLock=[IO.File]::Open((Join-Path $reports 'RC6-complete.lock'),[IO.FileMode]::OpenOrCreate,[IO.FileAccess]::ReadWrite,[IO.FileShare]::None)
     $probe=[IO.File]::Open((Join-Path $reports 'RC6-cpu-worker.lock'),[IO.FileMode]::OpenOrCreate,[IO.FileAccess]::ReadWrite,[IO.FileShare]::None);$probe.Dispose()
-    Say 'Sideys RC16 | one UAC | focused regression + ordinary WPF CPU benchmark.'
+    Say 'Sideys RC17 | one UAC | focused regression + ordinary WPF CPU benchmark.'
     Say 'VPN unchanged. No WPR, no repeated browser tests, no manual bypass toggle. At finish bypass is OFF.'
-    Say 'RC15 ordinary reference: OFF .207%; ON 1.024%; enable-to-end 1.422% one logical core. RC13 enable-to-end 1.225%.'
+    Say 'RC16 ordinary reference: OFF .103%; ON .768%; enable-to-end 1.064% one logical core. RC15 enable-to-end 1.422%.'
     $sourceHash=Source-Fingerprint;$profileHash=User-Fingerprint
     [IO.File]::WriteAllText((Join-Path $root 'source.sha256'),$sourceHash)
     [IO.File]::WriteAllText((Join-Path $root 'profile.sha256'),$profileHash)
     $exe=Join-Path $PSScriptRoot 'bin\Release\Sideys.exe'
-    if(-not $Fresh -and (Test-Path -LiteralPath $exe) -and [Diagnostics.FileVersionInfo]::GetVersionInfo($exe).FileVersion -eq '1.0.0.16'){
+    if(-not $Fresh -and (Test-Path -LiteralPath $exe) -and [Diagnostics.FileVersionInfo]::GetVersionInfo($exe).FileVersion -eq '1.0.0.17'){
         $currentHash=(Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash
-        $previous=Get-ChildItem -LiteralPath $reports -Directory -Filter 'RC16-Complete-*' | Where-Object {
+        $previous=Get-ChildItem -LiteralPath $reports -Directory -Filter 'RC17-Complete-*' | Where-Object {
             $candidateSource=Join-Path $_.FullName 'source.sha256';$candidateBuild=Join-Path $_.FullName 'functional\build.sha256'
             $_.FullName -ne $root -and (Test-Path -LiteralPath $candidateSource) -and (Test-Path -LiteralPath $candidateBuild) -and [IO.File]::ReadAllText($candidateSource).Trim() -eq $sourceHash -and [IO.File]::ReadAllText($candidateBuild).Trim() -eq $currentHash
         } | Sort-Object Name -Descending | Select-Object -First 1
     }
-    Say '[1/3] Close previous Sideys normally; verify or build RC16.'
+    Say '[1/3] Close previous Sideys normally; verify or build RC17.'
     if($previous){
-        $buildHash=$currentHash;Say ('RESUME: exact RC16 build retained from '+$previous.FullName)
+        $buildHash=$currentHash;Say ('RESUME: exact RC17 build retained from '+$previous.FullName)
         $oldBuildLog=Join-Path $previous.FullName 'functional\build.txt';if(Test-Path -LiteralPath $oldBuildLog){Copy-Item -LiteralPath $oldBuildLog -Destination $functional}
         Invoke-Build $true
     }else{
         Invoke-Build $true
         Invoke-Build $false
     }
-    if([Diagnostics.FileVersionInfo]::GetVersionInfo($exe).FileVersion -ne '1.0.0.16'){throw 'Wrong executable version.'}
+    if([Diagnostics.FileVersionInfo]::GetVersionInfo($exe).FileVersion -ne '1.0.0.17'){throw 'Wrong executable version.'}
     $verifiedHash=(Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash
     if($buildHash -and $verifiedHash -ne $buildHash){throw 'Resume executable changed during close.'}
     $buildHash=$verifiedHash;[IO.File]::WriteAllText((Join-Path $functional 'build.sha256'),$buildHash);Say ('EXE SHA256: '+$buildHash)
@@ -130,8 +130,8 @@ try{
         }
     }
     if($null -eq $functionalCode){
-        Say '[2/3] RC16 changes only: exact DNS bootstrap, query-plan cache and DNS model regression.'
-        $argsEngine=@('--test-rc16',('"'+$functional+'"'),$identity.User.Value)
+        Say '[2/3] RC17 changes only: initial seed ordering, WMI projection, affected bootstrap and host index regression.'
+        $argsEngine=@('--test-rc17',('"'+$functional+'"'),$identity.User.Value)
         $functionalCode=Invoke-Watched $exe $argsEngine (Join-Path $functional 'engine.txt') 240
         [IO.File]::WriteAllText((Join-Path $functional 'targeted-exit.txt'),[string]$functionalCode)
     }
@@ -156,7 +156,7 @@ try{
     elseif($cpuCode -eq 2){$result=2;Say 'CPU target met but DNSAPI operation not confirmed.'}
     elseif($cpuCode -ne 0){throw 'CPU stage failed or measurement invalid.'}
     elseif($functionalCode -eq 2){$result=2;Say 'CPU target met; targeted native regression PARTIAL.'}
-    else{$result=0;Say 'RC16 targeted regression passed and both CPU targets met. RC15 WAL/native recovery evidence retained; prior browser evidence not repeated; long-term stability and native IPv6 not established.'}
+    else{$result=0;Say 'RC17 targeted regression passed and both CPU targets met. RC15 WAL/native recovery evidence retained; prior browser evidence not repeated; long-term stability and native IPv6 not established.'}
 }catch{Say ('ERROR: '+$_.Exception.Message);$result=1}
 finally{
     Say ('Final exit: '+$result)

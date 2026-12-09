@@ -344,12 +344,55 @@ namespace RouteMyHide.Windows
             verify(6,changed,false);verify(6,changed,true);
             changed.Reverse();verify(6,changed,false);verify(6,new List<DnsApiCacheReader.IndexNode>(),false);
         }
-        internal static int RunRc16Targeted(string reportFolder,string callerSid)
+        private static void TestRc17SeedOrder()
+        {
+            var trace=new List<string>();
+            using(var batch=new SeedLaunchBatch(true,host=>trace.Add(host)))
+            {
+                batch.Request("a.example");batch.Request("b.example");
+                Need(trace.Count==0,"Initial seeds started inside parity gate");trace.Add("parity");
+            }
+            Need(trace.SequenceEqual(new[]{"parity","a.example","b.example"}),"Deferred seeds lost or reordered");
+            trace.Clear();
+            try{using(var batch=new SeedLaunchBatch(true,host=>trace.Add(host))){batch.Request("fallback.example");throw new IOException("simulated reader failure");}}
+            catch(IOException){}
+            Need(trace.SequenceEqual(new[]{"fallback.example"}),"Failure prevented seed release");
+            trace.Clear();using(var batch=new SeedLaunchBatch(false,host=>trace.Add(host))){batch.Request("normal.example");Need(trace.Count==1,"Normal seed was deferred");}
+            Need(trace.Count==1,"Normal seed duplicated");
+        }
+        private static void TestRc17WmiProjection()
+        {
+            IPAddress address;
+            foreach(var invalid in new[]{"bad","127.0.0.1","10.0.0.1","192.168.1.1","100.64.0.1","::1","fe80::1","::ffff:8.8.8.8"})
+                Need(!DnsCacheReader.TryPublicAddress(invalid,out address),"Nonpublic address accepted: "+invalid);
+            foreach(var valid in new[]{"8.8.8.8","2001:4860:4860::8888"})
+            {
+                Need(DnsCacheReader.TryPublicAddress(valid,out address),"Public address rejected: "+valid);
+                var row=DnsCacheReader.ProjectValidated(address,"alias.example.","target.example.");
+                Need(Object.ReferenceEquals(address,row.Address)&&row.Entry=="alias.example"&&row.Name=="target.example"&&row.TtlSeconds==0,"Projection changed WMI semantics");
+                Need(row.Key=="alias.example|target.example|"+address,"Projection key changed");
+            }
+        }
+        private static void TestRc17RouteIndex()
+        {
+            var ip=IPAddress.Parse("192.0.2.173");var gateway=IPAddress.Parse("192.168.50.1");
+            var exact=new NativeRoutes.RouteRow{InterfaceLuid=9,Metric=NativeRoutes.RouteMetric,Protocol=NativeRoutes.RouteProtocol,Destination=new NativeRoutes.AddressPrefix{Address=NativeRoutes.SocketAddress.From(ip),Length=32},NextHop=NativeRoutes.SocketAddress.From(gateway)};
+            var foreign=exact;foreign.InterfaceLuid=10;foreign.Metric=22;
+            var owner=new OwnedRoute(ip.ToString(),gateway.ToString(),9,NativeRoutes.RouteMetric,NativeRoutes.RouteProtocol);
+            var table=new List<NativeRoutes.RouteRow>{exact,foreign};var index=new HostRouteIndex(table);int previousCount=table.Count;
+            Need(index.HasOwned(ip,owner)&&Object.ReferenceEquals(index,index.AfterRemovals(table,previousCount)),"Unchanged table index not reused");
+            table.RemoveAll(owner.Owns);var updated=index.AfterRemovals(table,previousCount);
+            Need(!Object.ReferenceEquals(index,updated)&&!updated.HasOwned(ip,owner)&&updated.HasHost(ip),"Removed owner retained or foreign route lost");
+            previousCount=table.Count;table.Clear();updated=updated.AfterRemovals(table,previousCount);
+            Need(!updated.HasHost(ip),"Deleted host retained");
+            table.Add(exact);updated.Add(exact);Need(updated.HasOwned(ip,owner),"New native addition not indexed");
+        }
+        internal static int RunRc17Targeted(string reportFolder,string callerSid)
         {
             Directory.CreateDirectory(reportFolder);
             using(var report=new Report(Path.Combine(reportFolder,"engine.txt")))
             {
-                report.Write("Sideys RC16 | new DNS bootstrap/plan regression only; RC15 WAL and crash evidence retained, not repeated.");
+                report.Write("Sideys RC17 | seed ordering, WMI projection, affected bootstrap and host index regression; RC15 WAL and RC16 plan evidence retained.");
                 bool canRecover=false;
                 try
                 {
@@ -362,12 +405,12 @@ namespace RouteMyHide.Windows
                     canRecover=true;
                     new RouteEngine(DataFolder,report.Write).Stop();Need(EmptyLedger(),"Initial recovery failed.");
                     report.Write("[OK] Initial journal recovery and empty ledger");
-                    report.Step("RC16 exact WMI bootstrap, divergent/empty rejection, TTL, CNAME, ETW and audit",TestRc16Bootstrap);
-                    report.Step("RC16 index plan parity all 7 modes, duplicates, trailing dot, alias, negatives, changed/removed names, no stale metadata",TestRc16Plans);
-                    report.Step("Incremental DNS model: shared IP, CNAME, IPv6, negative and audit",TestIncrementalModel);
-                    report.Step("RC15 audit regression retained for changed DNS bootstrap path",TestRc15Audit);
+                    report.Step("RC17 seed ordering, immediate normal start and release on reader failure",TestRc17SeedOrder);
+                    report.Step("RC17 WMI row projection: public IPv4/IPv6, rejected local and invalid, normalized names and identical keys",TestRc17WmiProjection);
+                    report.Step("RC16 exact WMI bootstrap regression for changed initial seed ordering",TestRc16Bootstrap);
+                    report.Step("RC17 host index reuse, deletion rebuild, foreign retention and addition",TestRc17RouteIndex);
                 }
-                catch(Exception error){report.Write("[ОШИБКА] RC16 targeted: "+error.GetBaseException().Message);}
+                catch(Exception error){report.Write("[ОШИБКА] RC17 targeted: "+error.GetBaseException().Message);}
                 finally
                 {
                     if(canRecover)report.Step("Final cleanup: owned routes removed",delegate{new RouteEngine(DataFolder,report.Write).Stop();Need(EmptyLedger()&&!File.Exists(Ledger+".wal"),"Journal not finalized.");});
@@ -381,7 +424,7 @@ namespace RouteMyHide.Windows
             Directory.CreateDirectory(reportFolder);
             using(var report=new Report(Path.Combine(reportFolder,"dns-preflight.txt")))
             {
-                report.Write("Sideys RC16 | read-only DNS reader preflight; no routes or DNS settings changed");
+                report.Write("Sideys RC17 | read-only DNS reader preflight; no routes or DNS settings changed");
                 report.Step("Caller identity and ABI",delegate {
                     using(var identity=WindowsIdentity.GetCurrent()) Need(identity.User.Value==callerSid,"Elevation used a different Windows account.");
                     Need(EmptyLedger(),"Existing route journal is not empty. Recover in the application first.");
@@ -437,7 +480,7 @@ namespace RouteMyHide.Windows
             Directory.CreateDirectory(reportFolder);
             using(var report=new Report(Path.Combine(reportFolder,"ui-recheck.txt")))
             {
-                report.Write("Sideys RC16 | isolated UI recheck only");
+                report.Write("Sideys RC17 | isolated UI recheck only");
                 report.Step("Caller identity and empty route journal",delegate {
                     using(var identity=WindowsIdentity.GetCurrent()) Need(identity.User.Value==callerSid,"Elevation used a different Windows account.");
                     Need(EmptyLedger(),"Existing route journal is not empty. Recover in the application first.");
@@ -458,7 +501,7 @@ namespace RouteMyHide.Windows
             Directory.CreateDirectory(reportFolder);
             using(var report=new Report(Path.Combine(reportFolder,"engine.txt")))
             {
-                report.Write("Sideys 1.0 RC16 | TestAll | "+DateTime.Now.ToString("s"));
+                report.Write("Sideys 1.0 RC17 | TestAll | "+DateTime.Now.ToString("s"));
                 var progress=new InlineProgress(report.Write);
                 RouteEngine active=null;
                 bool ownsTestLedger=false;

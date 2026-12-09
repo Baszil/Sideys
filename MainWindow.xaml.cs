@@ -120,7 +120,7 @@ namespace RouteMyHideApp
                 ReloadGroups(catalog.Groups.FirstOrDefault()); RefreshAdapters();
                 engine=new RouteEngine(folder,Log);
                 try { DnsEtwSignal.RecoverOrphan(Log); } catch(Exception error) {Log("DNS ETW recovery: "+error.Message);}
-                Log("START 1.0 RC16 | mode="+(StartedAtLogon?"logon":"manual")+" | IP Helper API | каталог: "+catalogPath);
+                Log("START 1.0 RC17 | mode="+(StartedAtLogon?"logon":"manual")+" | IP Helper API | каталог: "+catalogPath);
                 try { engine.Stop(); Log("RECOVERY: прежние собственные маршруты проверены"); } catch(Exception error) {recoveryFailed=true; Error(error);}
                 try { if(SystemProxy.HasBackup) SystemProxy.Restore(false); legacyActive=SystemProxy.IsLegacyProxyActive(); if(legacyActive) Log("WARNING: включён прокси прежнего RouteMyHide; восстанови его через Настройки"); } catch(Exception error) {legacyActive=true; Log("WARNING PROXY: "+error.Message);}
                 SetupTray();
@@ -163,7 +163,7 @@ namespace RouteMyHideApp
         private void SetupTray()
         {
             trayIcon=System.Drawing.Icon.ExtractAssociatedIcon(System.Reflection.Assembly.GetExecutingAssembly().Location);
-            tray=new Forms.NotifyIcon {Icon=trayIcon??System.Drawing.SystemIcons.Application,Text="Sideys 1.0 RC16",Visible=true};
+            tray=new Forms.NotifyIcon {Icon=trayIcon??System.Drawing.SystemIcons.Application,Text="Sideys 1.0 RC17",Visible=true};
             tray.DoubleClick+=delegate {Dispatcher.BeginInvoke(new Action(ShowWindow));};
             var menu=new Forms.ContextMenuStrip();
             menu.Items.Add("Открыть",null,delegate {Dispatcher.BeginInvoke(new Action(ShowWindow));});
